@@ -54,6 +54,24 @@ docker compose logs -f request-catcher
 docker compose --profile catcher stop request-catcher   # before starting Earshot
 ```
 
+## Corpus (TinkerCart's written history)
+
+Markdown with front matter in `corpus/src/` is the one source of truth. The build checks every
+document against contract section 3 and writes HTML plus `metadata.jsonl` to `corpus/build/`.
+
+```sh
+cd corpus
+npm install
+cp .env.example .env     # project, bucket, data store ids (no secrets)
+npm run build            # validate and build only
+npm run setup            # once: bucket + data store (safe to re-run)
+npm run upload           # build, sync to gs://$CORPUS_BUCKET/corpus/, import with FULL
+npm run inspect          # apps, schema, documents in the store
+```
+
+An import of the first six documents took about 7 minutes. Reload well before a joint run,
+and tell B each time.
+
 ## On the cloud VM
 
 The world runs on the Compute Engine VM `tinkercart-world` (`asia-south1-a`). From a laptop,

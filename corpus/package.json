@@ -1,0 +1,20 @@
+{
+  "name": "tinkercart-corpus",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TinkerCart's written history (incidents, runbooks, ownership) built for Gemini Enterprise",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "setup": "node --env-file-if-exists=.env tools/setup.mjs",
+    "upload": "node --env-file-if-exists=.env tools/upload.mjs",
+    "inspect": "node --env-file-if-exists=.env tools/inspect.mjs"
+  },
+  "dependencies": {
+    "marked": "^15.0.6",
+    "yaml": "^2.7.0"
+  }
+}
