@@ -15,3 +15,16 @@ contactPoints:
             secret: $GRAFANA_WEBHOOK_SECRET
             header: X-Grafana-Alerting-Signature
             timestampHeader: X-Grafana-Alerting-Timestamp
+
+  # Ticket alerts, as raw notifications in Discord #alerts. The webhook URL is a secret:
+  # it lives only in .env on the machine. Until it is set, the placeholder keeps
+  # provisioning valid and Grafana just logs failed deliveries.
+  - orgId: 1
+    name: discord-alerts
+    receivers:
+      - uid: discord-alerts
+        type: discord
+        disableResolveMessage: false
+        settings:
+          url: $DISCORD_ALERTS_WEBHOOK_URL
+          use_discord_username: false

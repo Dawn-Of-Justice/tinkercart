@@ -1,10 +1,9 @@
 # One incident per alertname + service (contract section 2). Short timings for demos.
-# severity=page goes to Earshot only. Tickets go to the default contact point until the
-# Discord #alerts contact point exists (milestone 1, step 6).
+# severity=page goes to Earshot only; everything else (tickets) to Discord #alerts.
 apiVersion: 1
 policies:
   - orgId: 1
-    receiver: grafana-default-email
+    receiver: discord-alerts
     group_by: [alertname, service]
     group_wait: 10s
     group_interval: 1m

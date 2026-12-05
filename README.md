@@ -37,7 +37,19 @@ curl -s -X POST -H "X-World-Token: $TOKEN" -H 'Content-Type: application/json' \
 curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/stop
 ```
 
-## Alerts (milestone 1: `CheckoutTimeoutsHigh`)
+## Alerts
+
+| Rule | Service | Severity | Goes to | Fires when |
+|---|---|---|---|---|
+| `CheckoutTimeoutsHigh` | checkout-api | page | Earshot webhook | checkout p95 > 2 s for 3 min |
+| `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed for 2 min while the queue is not empty |
+| `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 3 min |
+| `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 3 min |
+
+One `workers-stall` gives one page and two tickets. The Discord webhook URL goes in `.env`
+as `DISCORD_ALERTS_WEBHOOK_URL` (a secret; until it is set, ticket deliveries fail harmlessly).
+
+### The page in detail
 
 Provisioned from `grafana/provisioning/alerting/`: the rule, the `earshot` webhook contact
 point (HMAC-SHA256 over `timestamp:body`, headers `X-Grafana-Alerting-Signature` and

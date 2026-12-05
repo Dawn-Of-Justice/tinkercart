@@ -47,3 +47,122 @@ groups:
           runbook_id: rb-checkout-timeouts
           __dashboardUid__: shop-overview
           __panelId__: "2"
+
+  # Tickets: they do not wake anyone. Grafana posts them in Discord #alerts, so one fault
+  # gives a pile of raw red notifications next to Earshot's single briefing.
+  - orgId: 1
+    name: shop-tickets
+    folder: TinkerCart
+    interval: 10s
+    rules:
+      - uid: workers-not-processing
+        title: WorkersNotProcessing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # 1 when workers finished (almost) nothing in the last minute while jobs wait.
+              expr: (sum(rate(worker_jobs_processed_total{service="order-workers"}[1m])) < bool 0.01) * (sum(queue_depth{service="order-queue"}) > bool 0)
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.5] }
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: order-workers
+          severity: ticket
+        annotations:
+          summary: Order workers processed 0 jobs for 2m while jobs are waiting
+          description: rate(worker_jobs_processed_total) on order-workers is zero while queue_depth is above zero. Workers may be up but hung.
+          runbook_id: rb-checkout-timeouts
+          __dashboardUid__: shop-overview
+          __panelId__: "5"
+
+      - uid: order-queue-backlog
+        title: OrderQueueBacklog
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: sum(queue_depth{service="order-queue"})
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [500] }
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: order-queue
+          severity: ticket
+        annotations:
+          summary: Order queue above 500 jobs for 3m
+          description: queue_depth on order-queue is above 500. Jobs are arriving faster than workers finish them.
+          runbook_id: rb-checkout-timeouts
+          __dashboardUid__: shop-overview
+          __panelId__: "4"
+
+      - uid: payments-latency-high
+        title: PaymentsLatencyHigh
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: histogram_quantile(0.95, sum by (le) (rate(payments_request_duration_seconds_bucket{service="payments-gateway"}[1m])))
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [3] }
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: payments-gateway
+          severity: ticket
+        annotations:
+          summary: Payments p95 latency above 3s for 3m
+          description: 95th percentile of payments_request_duration_seconds (workers calling the payment provider) is above 3 seconds.
+          runbook_id: rb-checkout-timeouts
+          __dashboardUid__: shop-overview
+          __panelId__: "6"

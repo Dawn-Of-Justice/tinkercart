@@ -124,6 +124,8 @@ services:
       # Read by grafana/provisioning/alerting/contact-points.yaml (contract section 2).
       EARSHOT_WEBHOOK_URL: ${EARSHOT_WEBHOOK_URL:-http://host.docker.internal:3001/hooks/grafana}
       GRAFANA_WEBHOOK_SECRET: ${GRAFANA_WEBHOOK_SECRET:?set GRAFANA_WEBHOOK_SECRET in .env}
+      # Ticket alerts to Discord #alerts. Placeholder until the real webhook URL is in .env.
+      DISCORD_ALERTS_WEBHOOK_URL: ${DISCORD_ALERTS_WEBHOOK_URL:-https://discord.invalid/api/webhooks/not-set}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
