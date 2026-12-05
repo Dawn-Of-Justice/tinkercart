@@ -1,0 +1,49 @@
+# Alert rules (contract section 2: every rule sets alertname, service, severity, summary,
+# description, runbook_id). Only checkout-api rules page; everything else is a ticket.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: checkout-api
+    folder: TinkerCart
+    interval: 10s   # must be a multiple of the 10 s scheduler tick
+    rules:
+      - uid: checkout-timeouts
+        title: CheckoutTimeoutsHigh
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{service="checkout-api",route="/orders"}[1m])))
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [2] }
+        for: 3m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: checkout-api
+          severity: page
+        annotations:
+          summary: Checkout p95 latency above 2s for 3m
+          description: 95th percentile of http_request_duration_seconds on checkout-api POST /orders is above 2 seconds. Customers are waiting on payment confirmation; at 10 seconds checkout gives up with a 504.
+          runbook_id: rb-checkout-timeouts
+          __dashboardUid__: shop-overview
+          __panelId__: "2"

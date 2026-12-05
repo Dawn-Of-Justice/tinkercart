@@ -107,7 +107,7 @@ services:
       - "127.0.0.1:9090:9090"
 
   grafana:
-    image: grafana/grafana:11.4.0
+    image: grafana/grafana:12.3.0   # 12.x signs webhooks (HMAC); 11.4 ignored hmacConfig
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: admin
@@ -121,6 +121,9 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Read by grafana/provisioning/alerting/contact-points.yaml (contract section 2).
+      EARSHOT_WEBHOOK_URL: ${EARSHOT_WEBHOOK_URL:-http://host.docker.internal:3001/hooks/grafana}
+      GRAFANA_WEBHOOK_SECRET: ${GRAFANA_WEBHOOK_SECRET:?set GRAFANA_WEBHOOK_SECRET in .env}
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana-data:/var/lib/grafana
@@ -131,6 +134,22 @@ services:
       - "host.docker.internal:host-gateway"
     depends_on:
       - prometheus
+
+  # Stand-in for Earshot when testing the world alone: `docker compose --profile catcher up -d`.
+  # Runs on the host network so Grafana reaches it as host.docker.internal:3001, exactly
+  # where Earshot will listen. Do not run it while Earshot is running on the same machine.
+  request-catcher:
+    profiles: ["catcher"]
+    image: node:22-alpine
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      GRAFANA_WEBHOOK_SECRET: ${GRAFANA_WEBHOOK_SECRET}
+      CATCH_DIR: /caught
+    volumes:
+      - ./tools/request-catcher.mjs:/app/request-catcher.mjs:ro
+      - ./caught:/caught
+    command: ["node", "/app/request-catcher.mjs"]
 
 volumes:
   orders-db-data:

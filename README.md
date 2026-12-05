@@ -37,6 +37,23 @@ curl -s -X POST -H "X-World-Token: $TOKEN" -H 'Content-Type: application/json' \
 curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/stop
 ```
 
+## Alerts (milestone 1: `CheckoutTimeoutsHigh`)
+
+Provisioned from `grafana/provisioning/alerting/`: the rule, the `earshot` webhook contact
+point (HMAC-SHA256 over `timestamp:body`, headers `X-Grafana-Alerting-Signature` and
+`X-Grafana-Alerting-Timestamp`) and the policy (`severity=page` to Earshot, grouped by
+`alertname, service`). `workers-stall` fires it about 3.5 minutes after the fault starts;
+the resolved message follows about 1.5 minutes after `stop`.
+
+To test without Earshot, run the request catcher on Earshot's port; it saves each request
+to `caught/` and says which string was signed:
+
+```sh
+docker compose --profile catcher up -d request-catcher
+docker compose logs -f request-catcher
+docker compose --profile catcher stop request-catcher   # before starting Earshot
+```
+
 ## On the cloud VM
 
 The world runs on the Compute Engine VM `tinkercart-world` (`asia-south1-a`). From a laptop,

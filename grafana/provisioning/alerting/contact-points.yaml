@@ -1,0 +1,17 @@
+# Earshot's webhook (contract section 2). URL and secret come from the Grafana container's
+# environment, which docker-compose fills from .env.
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: earshot
+    receivers:
+      - uid: earshot-webhook
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: $EARSHOT_WEBHOOK_URL
+          httpMethod: POST
+          hmacConfig:
+            secret: $GRAFANA_WEBHOOK_SECRET
+            header: X-Grafana-Alerting-Signature
+            timestampHeader: X-Grafana-Alerting-Timestamp
