@@ -1,0 +1,138 @@
+# TinkerCart: the world that breaks. `docker compose up -d --build` from this folder.
+# Ports are published on 127.0.0.1 only: reach them from the same machine, or through an
+# SSH tunnel to the VM. Ports are fixed by docs/contract.md.
+
+# Every shop process runs the same image. Only checkout-api builds it (below); the others
+# reuse it, since parallel builds of one tag collide.
+x-shop: &shop
+  image: tinkercart-shop:latest
+  pull_policy: never
+  restart: unless-stopped
+  environment:
+    REDIS_URL: redis://order-queue:6379
+    DATABASE_URL: postgres://tinkercart:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@orders-db:5432/orders
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "3" }
+
+services:
+  order-queue:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  orders-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tinkercart
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: orders
+    volumes:
+      - orders-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tinkercart -d orders"]
+      interval: 5s
+      retries: 10
+
+  payments-gateway:
+    <<: *shop
+    command: ["node", "src/payments-gateway.js"]
+    depends_on:
+      order-queue: { condition: service_healthy }
+
+  checkout-api:
+    <<: *shop
+    build: ./shop
+    command: ["node", "src/checkout-api.js"]
+    environment:
+      REDIS_URL: redis://order-queue:6379
+      DATABASE_URL: postgres://tinkercart:${POSTGRES_PASSWORD}@orders-db:5432/orders
+      CHECKOUT_TIMEOUT_MS: "10000"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      order-queue: { condition: service_healthy }
+      orders-db: { condition: service_healthy }
+
+  order-workers:
+    <<: *shop
+    command: ["node", "src/order-workers.js"]
+    environment:
+      REDIS_URL: redis://order-queue:6379
+      DATABASE_URL: postgres://tinkercart:${POSTGRES_PASSWORD}@orders-db:5432/orders
+      PAYMENTS_URL: http://payments-gateway:8090
+      WORKER_CONCURRENCY: "4"
+    depends_on:
+      order-queue: { condition: service_healthy }
+      orders-db: { condition: service_healthy }
+      checkout-api: { condition: service_started }
+
+  admin:
+    <<: *shop
+    command: ["node", "src/admin.js"]
+    environment:
+      REDIS_URL: redis://order-queue:6379
+      WORLD_TOKEN: ${WORLD_TOKEN:?set WORLD_TOKEN in .env}
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      order-queue: { condition: service_healthy }
+
+  loadgen:
+    <<: *shop
+    command: ["node", "src/loadgen.js"]
+    environment:
+      CHECKOUT_URL: http://checkout-api:8080
+      LOADGEN_RPS: ${LOADGEN_RPS:-5}
+      LOADGEN_DAILY_SHAPE: ${LOADGEN_DAILY_SHAPE:-true}
+    depends_on:
+      checkout-api: { condition: service_started }
+      order-workers: { condition: service_started }
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Ports are private (127.0.0.1 + SSH tunnel), so let anyone who reaches it view dashboards.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SERVER_ROOT_URL: http://localhost:3000/
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/shop-overview.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    # Earshot runs on the host; inside this container it is host.docker.internal (contract 0).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - prometheus
+
+volumes:
+  orders-db-data:
+  prometheus-data:
+  grafana-data:
