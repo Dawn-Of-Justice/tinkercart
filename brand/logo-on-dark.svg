@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 128" role="img" aria-label="TinkerCart">
+  <!-- TinkerCart logo (dark backgrounds). Fictional company for the Earshot demo. -->
+  <rect width="128" height="128" rx="28" fill="#0F4C5C"/>
+  <polygon points="31,42 108,42 99,72 38,72" fill="#F7931E"/>
+  <line x1="58" y1="45" x2="58" y2="69" stroke="#0F4C5C" stroke-width="4" stroke-linecap="round"/>
+  <line x1="80" y1="45" x2="80" y2="69" stroke="#0F4C5C" stroke-width="4" stroke-linecap="round"/>
+  <path d="M16 30 H28 L40 80 H96" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#FFFFFF">
+    <circle cx="50" cy="98" r="11" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-dasharray="4.32 4.32"/>
+    <circle cx="50" cy="98" r="8.5"/>
+    <circle cx="88" cy="98" r="11" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-dasharray="4.32 4.32"/>
+    <circle cx="88" cy="98" r="8.5"/>
+  </g>
+  <circle cx="50" cy="98" r="3" fill="#0F4C5C"/>
+  <circle cx="88" cy="98" r="3" fill="#0F4C5C"/>
+  <text x="150" y="78" font-family="Poppins, 'Segoe UI', Roboto, Arial, sans-serif" font-size="64" font-weight="800" letter-spacing="-1"><tspan fill="#FFFFFF">Tinker</tspan><tspan fill="#F7931E">Cart</tspan></text>
+  <text x="153" y="108" font-family="Poppins, 'Segoe UI', Roboto, Arial, sans-serif" font-size="19" font-weight="500" letter-spacing="3" fill="#B8CCD1">GROCERIES, DELIVERED</text>
+</svg>
