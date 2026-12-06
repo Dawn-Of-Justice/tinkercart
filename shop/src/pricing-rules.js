@@ -25,6 +25,7 @@ function priceV1(order) {
 
 function applyRegionalPricing(order, rules) {
   const regional = rules.regions[order.delivery.region];
+  if (!regional) return priceV1(order);
   const fee = delivery(order.amount_paise, regional);
   return { currency: regional.currency, subtotal_paise: order.amount_paise, delivery_paise: fee, total_paise: order.amount_paise + fee };
 }
