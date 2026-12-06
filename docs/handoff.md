@@ -92,3 +92,20 @@ merge. Nova never merges or deploys on its own. You will see those as coming fro
      `rb-workers-not-processing`.
 
    The corpus is reloaded: 18 documents (3 incidents, 14 runbooks, 1 ownership).
+
+## From Surya, 2026-12-06 (later): public panel, `/deploys` for Nova, runbook links
+
+1. **The fault panel is public** for the hackathon prototype link: **http://34.47.168.250/panel**,
+   no token. Guardrails: one fault at a time, at most 10 minutes, 60 s between starts, and no
+   `/owners`. **Every start pages you for real**, whenever a judge presses it. If that's too much
+   at night, we can route pages differently for the judging window. Tell me.
+2. **`GET /deploys` is reachable for Nova** at `http://10.160.0.2:8081/deploys?service=&since=`
+   with header `X-World-Token`. The token is in Secret Manager as **`tinkercart-world-token`**.
+   **Needed from Salo:** my account can't set IAM on secrets. Please grant
+   `earshot-server@hackathon-510415.iam.gserviceaccount.com` the role
+   `roles/secretmanager.secretAccessor` on it, and check that it isn't empty. The first 12 hex
+   digits of the sha256 of the right value are `b14d98c8c8d2`.
+3. **Runbook links:** `WorkersNotProcessing`, `OrderQueueBacklog`, `PaymentsLatencyHigh` and
+   `DbPoolSaturated` now carry `rb-workers-not-processing`, `rb-order-queue-backlog`,
+   `rb-payments-latency-high` and `rb-orders-db-connection-pool` as `runbook_id` (the page alerts
+   are unchanged).
