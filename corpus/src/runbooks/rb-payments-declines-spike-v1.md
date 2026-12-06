@@ -20,7 +20,7 @@ Prometheus on port 9090 for the queries below.
 **Last reviewed:** 3 Dec 2026 by Meera. **Related:** `rb-payments-latency-high`,
 `rb-payments-provider-outage`, `rb-checkout-timeouts`, `inc-2026-019`.
 
-## What this alert means
+## What this means
 
 Customers press Pay and are told their card was declined, in numbers well above normal. In normal
 times about 1 payment in 100 is declined (1%): wrong card numbers, empty accounts, banks being
@@ -112,7 +112,7 @@ and when will they update us. Write the provider's answer in #incidents as it co
 
 ## Background and known issues
 
-- The simulated and the real provider both answer a decline with HTTP 402 and "issuer declined".
+- The provider answers a decline with HTTP 402 and "issuer declined".
   The worker records it as outcome `declined` on `payments_request_duration_seconds`, separate
   from `ok` and `error`. Use this label rather than counting log lines.
 - Normal is about 1%. It rises a little on payday and during promos. Do not treat 2% as a spike.

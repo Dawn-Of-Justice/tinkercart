@@ -13,7 +13,7 @@ url: https://wiki.tinkercart.example/runbooks/rb-workers-not-processing?v=1
 
 # Runbook: workers not processing (v1)
 
-**Alert:** `WorkersNotProcessing` (0 jobs processed for 2 min while the queue is not empty).
+**Alert:** `WorkersNotProcessing` (0 jobs processed over 30 s while the queue is not empty).
 Severity: ticket, posted in Discord #alerts. **Dashboard:** TinkerCart — shop overview, panels
 "Workers: active and processed" and "Order queue depth".
 
@@ -45,7 +45,7 @@ by whether the process is up.**
 4. **Payments p95 latency** (dashboard: "Payments p95 latency").
    - **Above 3 s → the provider is slow. Do not restart the workers.** See "When not to
      restart" below, and `PaymentsLatencyHigh`. Tell Rohan.
-   - Normal (well under 1 s) → continue.
+   - Normal (well under 1 s), or flat with no data because no charges are finishing → continue.
 5. **Worker logs.** Run `docker compose logs --tail 50 order-workers`.
    - Repeated `queue error` lines → the workers cannot reach `order-queue`. Check
      `docker compose ps order-queue` and the Redis health check before touching the workers.

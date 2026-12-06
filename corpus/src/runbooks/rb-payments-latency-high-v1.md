@@ -13,7 +13,7 @@ url: https://wiki.tinkercart.example/runbooks/rb-payments-latency-high?v=1
 
 # Runbook: payments latency high (v1)
 
-**Alert:** `PaymentsLatencyHigh` (payments p95 latency above 3 s for 3 min). Severity: ticket,
+**Alert:** `PaymentsLatencyHigh` (payments p95 latency above 3 s for 10 s). Severity: ticket,
 it lands in #alerts and does not wake anyone. **Dashboard:** TinkerCart — shop overview, panel
 "Payments p95 latency".
 **Last reviewed:** 3 Dec 2026 by Meera. **Related:** `rb-checkout-timeouts`,
@@ -22,7 +22,7 @@ it lands in #alerts and does not wake anyone. **Dashboard:** TinkerCart — shop
 ## What this alert means
 
 Our workers call the payment provider to charge each order. Normally that call takes about 150 ms.
-This alert says the 95th percentile of those calls has been above 3 seconds for three minutes, so
+This alert says the 95th percentile of those calls has been above 3 seconds for 10 seconds, so
 charges are slow. Workers are not broken: they are busy waiting for the provider.
 
 This alert exists because of `inc-2026-019`. Slow payments came first, checkout timeouts followed
@@ -39,6 +39,9 @@ decide. **Do not restart the workers for this alert.** See "When not to restart 
    - Checkout p95 above 2 s, or the `CheckoutTimeoutsHigh` page has fired → follow
      `rb-checkout-timeouts` in parallel, and tell the on-call engineer this ticket is the cause.
    - Checkout still healthy → carry on with check 2.
+   - Jobs processed per second at or near **0**, with payments p95 normal or showing no data →
+     this is not slow payments. The workers are hung: read `rb-workers-not-processing`.
+     Slow payments still show charges finishing, just slowly.
 2. **Provider status page.** Open the payment provider's status page and read whether they list
    degraded performance. If they do, the cause is found. Write it in #alerts under the ticket.
 3. **How slow, and since when.** On the "Payments p95 latency" panel, note the start time and

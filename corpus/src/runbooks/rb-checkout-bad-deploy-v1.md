@@ -13,12 +13,13 @@ url: https://wiki.tinkercart.example/runbooks/rb-checkout-bad-deploy?v=1
 
 # Runbook: rolling back a bad checkout-api deploy (v1)
 
-**Alert:** none of its own. Use this when `CheckoutTimeoutsHigh`, or a rise in checkout errors
-(`rb-checkout-errors`), began within about 30 minutes of a `checkout-api` deploy.
+**Alert:** `CheckoutErrorsHigh` (more than 5% of orders failing with a 5xx other than 504), or
+less often `CheckoutTimeoutsHigh`, that began within about 30 minutes of a `checkout-api` deploy.
+Start from `rb-checkout-errors`; it sends you here when a deploy lines up.
 **Dashboard:** TinkerCart — shop overview.
 **Last reviewed:** 2 Dec 2026 by Arjun. Next review: March.
 
-## What this alert means
+## What this means
 
 A new version of `checkout-api` went out and customers are failing since. The deploy is
 **one suspect, not a finding**. In `inc-2026-014` the deploy (v38) was a coincidence: the team
@@ -46,10 +47,14 @@ the same image. A deploy recreates **only** `checkout-api`, and so does a rollba
    `docker compose logs --since 30m checkout-api | grep -v " 200 "`. A new error text that
    appears only after the start time, a crash loop (`docker compose ps` shows the container
    restarting) or `/healthz` failing all point at the deploy.
+   - The typical bad release: roughly a third of `POST /orders` answer `500` at once (tens of
+     milliseconds, no waiting), every failure has the **same** exception, for example
+     `TypeError: Cannot read properties of undefined (reading 'currency')` from the pricing
+     code, and the queue, workers, payments and database pool all look normal → roll back.
 4. **Did the deploy change the orders table?** Ask the deploy author in #deploys. If it did,
    a rollback may not be enough: bring in Meera before rolling back.
 5. **Is there a previous version to go back to?** Run `docker images tinkercart-shop`. You need
-   the tag before the current one (for example `v37` when `v38` is live).
+   the tag before the current one (for example `v41` when `v42` is live).
 
 ## Mitigations
 
@@ -59,10 +64,10 @@ Pick one. These are alternatives, not steps to do in order.
 
 1. {human-check} **Roll back to the previous image.** First check which version is live by
    comparing `docker inspect $(docker compose ps -q checkout-api) --format '{{.Image}}'` with
-   `docker image inspect tinkercart-shop:v37 --format '{{.Id}}'`.
+   `docker image inspect tinkercart-shop:v41 --format '{{.Id}}'`.
    ⚠️ **Confirm with a second person in #incidents before rolling back.** Say when the deploy
    started, the version you are going back to, and what checks 1 to 3 showed.
-   Then run `docker tag tinkercart-shop:v37 tinkercart-shop:latest` (use the real previous
+   Then run `docker tag tinkercart-shop:v41 tinkercart-shop:latest` (use the real previous
    version) and then `docker compose up -d --no-deps --no-build checkout-api`.
    Name the service every time. **Never run a bare `docker compose up -d`** during an incident:
    it would recreate the workers on the image too.
@@ -100,8 +105,8 @@ Pick one. These are alternatives, not steps to do in order.
 ## After the rollback
 
 Tell the deploy author, write the version and times in #incidents and #deploys, and block
-re-deploys of that version until it is fixed. Add a short note to the incident write-up for
-`rb-checkout-errors`.
+re-deploys of that version until it is fixed. Record the bad version and the rollback in the
+incident write-up.
 
 ## Known issues and background
 

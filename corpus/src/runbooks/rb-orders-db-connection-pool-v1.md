@@ -24,9 +24,10 @@ This runbook is the action item from inc-2026-011: "write an orders-db runbook".
 
 ## What this means
 
-`checkout-api` and `order-workers` each keep a pool of 10 connections to `orders-db`. When every
-connection is in use, the next query waits. Checkout cannot even insert the order row, so p95
-climbs to 9-10 s with 500s and 504s, and `GET /orders/:id` gets slow too.
+`checkout-api` keeps a pool of 10 connections to `orders-db` and `order-workers` a pool of 5.
+When every connection is in use, the next query waits. Checkout cannot even insert the order row,
+so after 10 s it answers `504` ("orders-db connection timeout"), sometimes a `500`, p95 sits at
+about 10 s, and `GET /orders/:id` gets slow too.
 
 It looks exactly like hung workers from the checkout graph. The difference is that **the queue is
 near empty and the workers are fine**. Restarting the workers does nothing here (inc-2026-011).
@@ -34,7 +35,7 @@ near empty and the workers are fine**. Restarting the workers does nothing here 
 ## First checks (in this order)
 
 1. **Pool use.** Look at `db_pool_in_use / db_pool_size` for `checkout-api` and `order-workers`.
-   - Above 0.9 for more than a minute → the pool is full. Continue.
+   - Above 0.9 (the alert fires after 10 s of it) → the pool is full. Continue.
    - Below 0.9 → this is not your problem. Go back to `rb-checkout-timeouts`.
 2. **Queue and workers.** On "Order queue depth" and "Workers: active and processed": queue near
    0 and workers processing → the workers are not the cause. Do not restart them.
@@ -50,8 +51,13 @@ near empty and the workers are fine**. Restarting the workers does nothing here 
 5. **Find who holds them.** Run
    `SELECT pid, now() - query_start AS running, state, left(query, 80) FROM pg_stat_activity WHERE datname = 'orders' AND state <> 'idle' ORDER BY running DESC;`
    If one query pattern fills most of the list, and it has run for minutes, you found it.
-   The finance export (`monthly_orders_export`, runs on the 2nd) is the known offender; see
-   `inc-2026-011` and `rb-orders-db-slow-queries`.
+   Known offenders:
+   - the finance export (`monthly_orders_export`, runs on the 2nd); see `inc-2026-011`;
+   - the support team's export (`/* support export: orders_by_region */`, for example
+     `SELECT pg_sleep(...) /* support export: ... */`). It runs through `checkout-api`'s own
+     pool, so all 10 `checkout-api` connections show up `active` for minutes on the same query.
+   Those connections belong to `checkout-api`, but they are not orders: cancel the export.
+   See also `rb-orders-db-slow-queries`.
 6. **Recent changes.** Was there a deploy, a new job or an export in the hour before? Ask in
    #incidents.
 
@@ -65,8 +71,9 @@ do in order.
 1. {human-check} **A job or export is holding the pool:** cancel its queries, one `pid` at a
    time, with `SELECT pg_cancel_backend(<pid>);`
    ⚠️ **Meera (or whoever owns orders-db) cancels it; agree in #incidents which query first.**
-   Cancelling the wrong query can fail orders that were about to succeed. Never cancel a query
-   from `checkout-api` or `order-workers` first.
+   Cancel the long-running export query (running for minutes), even when it sits on a
+   `checkout-api` connection. Do not cancel short `INSERT`/`UPDATE` statements on orders: they
+   are orders about to finish.
    Expect `db_pool_in_use / db_pool_size` back under 0.5 within a minute and checkout p95 back
    under 1 s in 1-2 minutes.
 2. {human-check} **Cancel did not work:** end the stuck connection with
@@ -80,8 +87,10 @@ do in order.
 ### When not to restart anything
 
 Do not restart the workers: the queue is fine and a restart cuts off in-flight charges
-(inc-2026-019). Do not restart `orders-db` either; it drops every connection at once and the
-pool refills with the same slow queries.
+(inc-2026-019). Do not restart `checkout-api`: the export keeps running on the database side and
+takes the pool again, and the restart throws away the evidence. Do not restart `orders-db`
+either; it drops every connection at once and the pool refills with the same slow queries.
+The fix is to cancel the query.
 
 ## Escalation
 
@@ -96,6 +105,6 @@ pool refills with the same slow queries.
 - inc-2026-011: the finance export was pointed at the primary instead of the replica after the
   June config cleanup, held every connection for about 20 minutes, and checkout could not insert
   orders. Fixed by pointing it back at the replica.
-- Pool size is 10 per process today (`DB_POOL_SIZE`). A large export on the primary can still
-  fill it.
+- Pool sizes today: 10 for `checkout-api` (`DB_POOL_SIZE`), 5 for `order-workers`
+  (`WORKER_DB_POOL_SIZE`). A large export on the primary can still fill them.
 - Last reviewed 26 Nov 2026 by Meera. Next review: start of February.

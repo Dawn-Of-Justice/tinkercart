@@ -13,7 +13,8 @@ url: https://wiki.tinkercart.example/runbooks/rb-orders-db-slow-queries?v=1
 
 # Runbook: slow and blocking queries on orders-db (v1)
 
-**Alert:** no database alert exists yet. You usually arrive here from `rb-orders-db-connection-pool`,
+**Alert:** none for slow queries. `DbPoolSaturated` (ticket) fires when a pool fills; then start
+from `rb-orders-db-connection-pool`. You usually arrive here from `rb-orders-db-connection-pool`,
 from `rb-checkout-timeouts` check 3, or because `GET /orders/:id` or order inserts are slow.
 **Dashboard:** TinkerCart — shop overview, plus `db_pool_in_use / db_pool_size`.
 
@@ -21,8 +22,11 @@ from `rb-checkout-timeouts` check 3, or because `GET /orders/:id` or order inser
 
 A query on `orders-db` is either running for a very long time, or it is waiting on a lock held by
 another session (a blocker). Either way, other queries queue behind it, and a long one can also
-hold connections until the pool is full. The finance export (`monthly_orders_export`, runs on the
-2nd) is the known offender; see inc-2026-011.
+hold connections until the pool is full. Known offenders: the finance export
+(`monthly_orders_export`, runs on the 2nd; see inc-2026-011) and the support export
+(`/* support export: orders_by_region */`, often a `pg_sleep(...)` wait inside it).
+If the pool is full and every connection is `active` on the same query, use
+`rb-orders-db-connection-pool`.
 
 **Find the right query before you cancel anything.** Cancelling the wrong one can fail orders
 that were about to succeed.
@@ -33,8 +37,8 @@ that were about to succeed.
    `docker compose exec orders-db psql -U tinkercart -d orders`
 2. **List the longest running queries.** Run
    `SELECT pid, now() - query_start AS running, state, wait_event_type, left(query, 80) FROM pg_stat_activity WHERE datname = 'orders' AND state <> 'idle' ORDER BY running DESC LIMIT 10;`
-   - A query running over a minute, from something that is not checkout or the workers → likely
-     the offender. Note its `pid`.
+   - A query running over a minute that is not a normal order statement (an export, a report,
+     a `pg_sleep`) → likely the offender, whichever service's connection it is on. Note its `pid`.
    - Everything is short but many are waiting → look at locks (check 3).
 3. **Look for blockers.** Run
    `SELECT pid, pg_blocking_pids(pid) AS blocked_by, left(query, 80) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;`
@@ -62,8 +66,8 @@ do in order.
    1-2 minutes.
 2. {human-check} **Cancel did not work, or a blocker holds locks:** end it with
    `SELECT pg_terminate_backend(<pid>);`
-   ⚠️ **Confirm with Meera in #incidents before terminating, and never terminate a worker or
-   checkout connection first.** It rolls back everything that session was doing.
+   ⚠️ **Confirm with Meera in #incidents before terminating, and never terminate a short order
+   statement first.** It rolls back everything that session was doing.
    Expect the blocked queries to finish right after.
 3. **Finance export on the primary:** after cancelling, ask the export's owner not to run it
    again until it points at the replica. Do not rerun it during the incident.
@@ -72,8 +76,9 @@ do in order.
 
 ### When not to cancel
 
-Never cancel or terminate a query from `checkout-api` or `order-workers` because it is the
-longest: it is probably a charge or an order about to finish. Never restart `orders-db` to clear
+Never cancel a short `INSERT`/`UPDATE` on orders from `checkout-api` or `order-workers`: it is
+probably a charge or an order about to finish. A long export or report on one of their
+connections is different: that one you cancel. Never restart `orders-db` to clear
 locks; it drops every connection at once and rolls back all open transactions.
 
 ## Escalation

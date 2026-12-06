@@ -13,7 +13,7 @@ url: https://wiki.tinkercart.example/runbooks/rb-order-queue-backlog?v=1
 
 # Runbook: order queue backlog (v1)
 
-**Alert:** `OrderQueueBacklog` (queue depth above 500 for 3 min). Severity: ticket, in #alerts.
+**Alert:** `OrderQueueBacklog` (queue depth above 500 for 10 s). Severity: ticket, in #alerts.
 **Dashboard:** TinkerCart — shop overview, panel "Order queue depth".
 **Last reviewed:** 3 Dec 2026 by Priya. Next review: March.
 
@@ -97,7 +97,7 @@ in order.
 
 ## When this becomes a page
 
-Treat it as an incident, not a ticket, and tell the primary on-call (see ownership) if any of
+Treat it as an incident, not a ticket, and tell the primary on-call (see Escalation) if any of
 these is true:
 
 1. The oldest job's `deadline` is already in the past (customers are getting 504s).

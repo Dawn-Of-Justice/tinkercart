@@ -20,7 +20,7 @@ status page. No alert yet for provider errors, see "Background and known issues"
 **Last reviewed:** 3 Dec 2026 by Meera. **Related:** `rb-payments-latency-high`,
 `rb-payments-declines-spike`, `rb-checkout-timeouts`, `inc-2026-019`.
 
-## What this alert means
+## What this means
 
 The payment provider is down or nearly down. Our charge calls fail with HTTP 503 ("provider
 temporarily unavailable"), or hang until our 30 second timeout ("payment gateway timeout").

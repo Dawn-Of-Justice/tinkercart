@@ -16,8 +16,9 @@ url: https://wiki.tinkercart.example/runbooks/rb-checkout-tls-certificate?v=1
 **Alert:** none yet. There is no Grafana rule for certificate expiry. You get here from a
 calendar reminder 21 days before expiry, a support report of "your connection is not private", or
 a failed certificate check by the on-call engineer. Adding a ticket alert is on the list, see
-"Background and known issues". **Dashboard:** TinkerCart — shop overview (checkout 5xx and
-request rate show the effect of an expired certificate).
+"Background and known issues". If `CheckoutErrorsHigh` or `CheckoutTimeoutsHigh` is firing, a
+certificate is not the cause (requests are reaching checkout): use those runbooks instead. **Dashboard:** TinkerCart — shop overview ("Workers: active and
+processed" falls towards 0 with no rise in "Checkout error share" when a certificate expires).
 **Last reviewed:** 3 Dec 2026 by Arjun. **Related:** `rb-checkout-timeouts`.
 
 ## What this alert means
@@ -46,8 +47,8 @@ quiet instead of red, and the first sign is often a support message. When it is 
 3. **Is it only checkout?** Open the main shop site and the admin site in a browser. If every
    name has the same error, the certificate for the whole domain is the problem and the fix
    covers all of them.
-4. **What is the real effect now?** Look at checkout request rate on the dashboard. A sharp fall
-   to near zero with no 5xx spike confirms customers are blocked in the browser before they reach us.
+4. **What is the real effect now?** Look at "Workers: active and processed" on the dashboard.
+   Processed orders falling to near zero with no rise in "Checkout error share" confirms customers are blocked in the browser before they reach us.
 
 ## Mitigations
 
@@ -69,7 +70,7 @@ Do these in order. Stop at the first one that gets a valid certificate in front 
 4. **Verify.** Run the check from step 1 of the first checks again. The end date must be about
    90 days from today. Then open `https://checkout.tinkercart.example` in a private browser window
    with no warning, and place a test order.
-5. **Watch recovery.** Checkout request rate should climb back to its normal daily level within
+5. **Watch recovery.** Processed orders on "Workers: active and processed" should climb back to its normal daily level within
    10 minutes. Post "certificate renewed, new end date YYYY-MM-DD" in #incidents.
 6. **If renewal cannot work within one hour,** Arjun asks the registrar and certificate authority
    for a manually issued certificate and installs it on the edge, then reloads as in step 3. Tell
@@ -93,7 +94,7 @@ through the browser warning.
 ## Escalation
 
 - Certificate and edge: Arjun, then Meera.
-- Customer messaging: the support lead in #support, as soon as checkout request rate has been
+- Customer messaging: the support lead in #support, as soon as processed orders have been
   near zero for more than 10 minutes.
 - Payments side effects (webhooks from the provider failing with TLS errors): Rohan.
 - Everything else about checkout: `rb-checkout-timeouts`.

@@ -20,16 +20,15 @@ of a Redis limit. **Dashboard:** TinkerCart — shop overview ("Order queue dept
 is read with `redis-cli`).
 **Last reviewed:** 3 Dec 2026 by Priya. Next review: March.
 
-## What this alert means
+## What this means
 
 `order-queue` is a single Redis 7 container that holds the list `orders:queue` plus a few small
-keys the fault tooling writes (`fault:<name>` with a TTL). The channel `orders:done` is pub/sub
-and keeps nothing. Three things can go wrong:
+bookkeeping keys. The channel `orders:done` is pub/sub and keeps nothing. Three things can go wrong:
 
 - **Memory:** a big queue uses memory, about 150 bytes a job. 100,000 stale jobs is only tens of
   megabytes, so memory trouble almost always means a backlog or a stray key, not normal traffic.
 - **Evictions:** when a memory limit (`maxmemory`) is set and the policy lets Redis delete keys,
-  Redis can throw away **queue jobs or fault flags silently**. Customers get 504s with no error
+  Redis can throw away **queue jobs silently**. Customers get 504s with no error
   anywhere.
 - **Connections:** about 10 to 15 clients are normal (checkout-api 2, order-workers about 6,
   admin 1). Redis refuses new ones at `maxclients` (10,000 by default).
@@ -54,7 +53,7 @@ started with `--save "" --appendonly no`). A restart of the container empties th
      key name and ask in #engineering before touching it.
 3. **Evictions and rejections.** Run `docker compose exec order-queue redis-cli info stats`.
    Look at `evicted_keys` and `rejected_connections`.
-   - `evicted_keys` above 0 and rising → jobs and fault flags are being dropped. This is the
+   - `evicted_keys` above 0 and rising → jobs are being dropped. This is the
      dangerous one: go to mitigation 2.
    - `maxmemory_policy` is `noeviction` and used memory has reached `maxmemory` → writes fail
      instead, and checkout answers 500 with `OOM command not allowed`. See `rb-checkout-errors`.
@@ -100,8 +99,7 @@ in order.
 
 ### When not to restart Redis
 
-Almost always. A restart empties the queue (no persistence) and forgets any active fault flags,
-and every worker has to reconnect. Jobs that are still inside their 10 seconds are lost, so those
+Almost always. A restart empties the queue (no persistence) and every worker has to reconnect. Jobs that are still inside their 10 seconds are lost, so those
 customers see a 504 and their orders stay pending. The workers' blocking reads used to hang on a
 dropped Redis connection and never recover (`inc-2026-014`); that was fixed with a command timeout
 and keepalive, but still check afterwards that jobs processed per second is above 0 within a
