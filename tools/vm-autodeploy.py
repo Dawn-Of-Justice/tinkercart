@@ -98,6 +98,18 @@ def record_deploy(world_token, service, author, summary, commit):
         log(f"could not record the {service} deploy: {e}")
 
 
+def compose_up(*args):
+    """docker compose up, retried: the fault-agent may be restarting the same container."""
+    for attempt in range(4):
+        try:
+            return run(["docker", "compose", "up", "-d", *args])
+        except RuntimeError as e:
+            if attempt == 3:
+                raise
+            log(f"compose up failed, retrying: {str(e)[-160:]}")
+            time.sleep(3)
+
+
 def push(token):
     """Push local main; on a race with a merge, rebase onto it once. True when origin has it."""
     url = f"https://x-access-token:{token}@github.com/{REPO}.git"
@@ -197,7 +209,7 @@ def restore(fault, token, world_token):
         redis("HSET", f"fault:run:{fault}", "commit", new)
         run(["docker", "compose", "build", "-q", "checkout-api"])   # builds the one shop image
         if services:
-            run(["docker", "compose", "up", "-d", "--no-deps", *services])
+            compose_up("--no-deps", *services)
         with open(STATE, "w") as f:
             f.write(new)
         subject = git("log", "-1", "--format=%s", new)
@@ -228,7 +240,7 @@ def deploy(token, world_token):
         git("checkout", "-q", "-B", "main", new)
         git("reset", "-q", "--hard", new)
         log(f"deploying {new[:7]} ({len(files)} files changed)")
-        out = run(["docker", "compose", "up", "-d", "--build", "--remove-orphans"])
+        out = compose_up("--build", "--remove-orphans")
         log("\n".join(out.splitlines()[-3:]))
         rng = f"{old}..{new}" if known else new
         shop = git("log", "-1", "--format=%H%x09%an%x09%s", rng, "--", "shop/") if known else ""
@@ -243,6 +255,14 @@ def deploy(token, world_token):
         redis("SET", "deploy:commit", new)
 
 
+def settle_restores():
+    """Clear the panel's "restoring" note once the running code has the bug again."""
+    for fault in BUG_FILES:
+        if redis("EXISTS", f"fault:restoring:{fault}") == "1" and                 redis("HGET", f"fault:restoring:{fault}", "status") == "restoring" and                 bug_present(fault, os.path.join(ROOT, "shop", "src")):
+            redis("SET", f"bug:baseline:{fault}", git("rev-parse", "HEAD"))
+            redis("DEL", f"fault:restoring:{fault}")
+
+
 def main():
     log("autodeploy started")
     while True:
@@ -251,8 +271,13 @@ def main():
             token, world_token = e.get("TINKERCART_GITHUB_TOKEN", ""), e.get("WORLD_TOKEN", "")
             got = redis("BLPOP", "demo:restore", "20", timeout=40).split("\n")
             if len(got) == 2 and got[1]:
-                restore(got[1].strip(), token, world_token)
+                fault = got[1].strip()
+                try:
+                    restore(fault, token, world_token)
+                except Exception:
+                    log(f"{fault}: restore: " + traceback.format_exc(limit=2).replace("\n", " | ")[-600:])
             deploy(token, world_token)
+            settle_restores()
         except Exception:
             log("autodeploy: " + traceback.format_exc(limit=2).replace("\n", " | ")[-600:])
             time.sleep(10)
