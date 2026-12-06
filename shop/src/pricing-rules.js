@@ -24,8 +24,7 @@ function priceV1(order) {
 }
 
 function applyRegionalPricing(order, rules) {
-  // Regions not migrated yet (PRC-212) keep the national rule.
-  const regional = rules.regions[order.delivery?.region] || NATIONAL;
+  const regional = rules.regions[order.delivery.region];
   const fee = delivery(order.amount_paise, regional);
   return { currency: regional.currency, subtotal_paise: order.amount_paise, delivery_paise: fee, total_paise: order.amount_paise + fee };
 }
