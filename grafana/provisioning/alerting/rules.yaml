@@ -130,7 +130,7 @@ groups:
         annotations:
           summary: Order workers processed 0 jobs for 30s while jobs are waiting
           description: rate(worker_jobs_processed_total) on order-workers is zero while queue_depth is above zero. Workers may be up but hung.
-          runbook_id: rb-checkout-timeouts
+          runbook_id: rb-workers-not-processing
           __dashboardUid__: shop-overview
           __panelId__: "5"
 
@@ -167,7 +167,7 @@ groups:
         annotations:
           summary: Order queue above 500 jobs
           description: queue_depth on order-queue is above 500. Jobs are arriving faster than workers finish them.
-          runbook_id: rb-checkout-timeouts
+          runbook_id: rb-order-queue-backlog
           __dashboardUid__: shop-overview
           __panelId__: "4"
 
@@ -204,7 +204,7 @@ groups:
         annotations:
           summary: Payments p95 latency above 3s
           description: 95th percentile of payments_request_duration_seconds (workers calling the payment provider) is above 3 seconds.
-          runbook_id: rb-checkout-timeouts
+          runbook_id: rb-payments-latency-high
           __dashboardUid__: shop-overview
           __panelId__: "6"
 
@@ -242,7 +242,7 @@ groups:
         annotations:
           summary: A database connection pool is over 90% in use
           description: db_pool_in_use / db_pool_size for one of the orders-db clients (checkout-api or order-workers) is above 0.9. New queries wait for a connection.
-          runbook_id: rb-checkout-timeouts
+          runbook_id: rb-orders-db-connection-pool
           __dashboardUid__: shop-overview
           __panelId__: "7"
 

@@ -122,7 +122,7 @@
     </div>
     <div class="spacer"></div>
     <div class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
-    <button class="linkbtn" id="changeToken" type="button">Token</button>
+    <button class="linkbtn" id="changeToken" type="button" hidden>Token</button>
   </div>
 </header>
 
@@ -133,15 +133,16 @@
       <p>Each card below is one fault you can switch on in the TinkerCart shop. Starting a fault makes the real services misbehave;
         Grafana notices within about 45 seconds, pages Nova, and Nova pages the on-call engineer.
         Stopping a fault puts the shop back to normal; the alert clears about a minute later.</p>
-      <p>A fault also switches itself off when its time runs out, so a forgotten one can't run all night.</p>
+      <p>One fault runs at a time, for up to 10 minutes, and switches itself off when its time runs out.
+        If someone else's fault is running, wait for it to finish or stop it first.</p>
       <div class="legend">
         <span><span class="chip page">page</span> wakes someone up</span>
         <span><span class="chip ticket">ticket</span> context only, no page</span>
         <span><span class="tag" style="--tint:#EEF0F1;--accent:#46545A">tag</span> what makes it tricky</span>
       </div>
     </div>
-    <div class="warn"><b>⚠ This pages real people.</b>Tell the team in Discord before you start a fault,
-      or silence the TinkerCart alerts in Grafana if you only want to test.</div>
+    <div class="warn"><b>⚠ This is live.</b>Starting a fault really breaks the TinkerCart shop and really
+      pages the on-call engineer through Nova. Please stop your fault when you're done.</div>
   </div>
 
   <div class="grid" id="grid"></div>
@@ -156,7 +157,7 @@
 <div class="veil" id="tokenVeil">
   <form class="dialog" id="tokenForm">
     <h3>Enter the world token</h3>
-    <p>The admin API needs <code>WORLD_TOKEN</code> from the world VM's <code>.env</code>. It's kept in this browser only.</p>
+    <p>This address is the private admin port, so it needs <code>WORLD_TOKEN</code> from the world VM's <code>.env</code>. It's kept in this browser only.</p>
     <input id="tokenInput" type="password" autocomplete="off" placeholder="WORLD_TOKEN">
     <div class="err" id="tokenErr"></div>
     <div class="btns"><button class="act primary" type="submit">Connect</button></div>
@@ -203,7 +204,7 @@ const FAULTS = [
     what: "orders-db's disk fills in about 20 s and every write fails (500). Nothing in the runbooks or past incidents covers it.",
     page: ['CheckoutErrorsHigh'], tickets: ['DiskSpaceLow'], tags: ['no precedent'] },
 ];
-const DURATIONS = [[120, '2 min'], [300, '5 min'], [600, '10 min'], [900, '15 min'], [1800, '30 min']];
+const DURATIONS = [[120, '2 min'], [300, '5 min'], [600, '10 min']];
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -212,8 +213,10 @@ let state = {};            // name -> { active, ends_at, total }
 let lastDeployIds = null;
 
 async function api(path, opts = {}) {
-  const res = await fetch(path, { ...opts, headers: { 'X-World-Token': token, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
-  if (res.status === 401) { askToken('That token was not accepted.'); throw new Error('unauthorised'); }
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (token) headers['X-World-Token'] = token;
+  const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401) { $('changeToken').hidden = false; askToken(token ? 'That token was not accepted.' : ''); throw new Error('unauthorised'); }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
   return body;
@@ -241,7 +244,7 @@ $('changeToken').addEventListener('click', () => askToken());
 let confirmResolve = null;
 function confirmStart(f, label) {
   $('confirmTitle').textContent = `Start ${f.title.toLowerCase()} for ${label}?`;
-  $('confirmText').textContent = `This will page the on-call engineer through Nova (${f.page.join(', ')}) unless the TinkerCart alerts are silenced in Grafana.`;
+  $('confirmText').textContent = `The shop starts failing now; in about 45 seconds Grafana raises ${f.page.join(', ')} and Nova pages the on-call engineer. It stops by itself after ${label}.`;
   $('confirmYes').style.background = f.accent;
   $('confirmVeil').classList.add('open');
   return new Promise((r) => { confirmResolve = r; });
@@ -280,7 +283,7 @@ function buildCards() {
 
     const foot = el('div', 'foot');
     const sel = el('select'); sel.setAttribute('aria-label', 'How long');
-    DURATIONS.forEach(([s, l]) => { const o = el('option', null, l); o.value = s; if (s === 600) o.selected = true; sel.append(o); });
+    DURATIONS.forEach(([s, l]) => { const o = el('option', null, l); o.value = s; if (s === 300) o.selected = true; sel.append(o); });
     const count = el('span', 'count');
     const btn = el('button', 'act start', 'Start'); btn.type = 'button';
     btn.onclick = () => toggle(f, sel, btn);
@@ -355,7 +358,7 @@ async function loadDeploys() {
 }
 
 async function refresh() {
-  if (!token) { askToken(); return; }
+  if ($('tokenVeil').classList.contains('open')) return;   // waiting for a token
   try {
     const list = await api('/faults');
     for (const f of list) state[f.name] = { ...(state[f.name] || {}), active: f.active, ends_at: f.ends_at };

@@ -80,7 +80,8 @@ services:
       REDIS_URL: redis://order-queue:6379
       WORLD_TOKEN: ${WORLD_TOKEN:?set WORLD_TOKEN in .env}
     ports:
-      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8081:8081"   # admin API, needs X-World-Token
+      - "127.0.0.1:8082:8082"   # public fault panel, no token (guarded)
     depends_on:
       order-queue: { condition: service_healthy }
 
