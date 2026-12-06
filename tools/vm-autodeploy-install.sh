@@ -12,8 +12,8 @@ if [ ! -d .git ]; then
   git remote add origin "$URL"
 fi
 git fetch -q origin main
+git reset -q --hard origin/main   # also takes over the files a tarball deploy left untracked
 git checkout -q -B main origin/main
-git reset -q --hard origin/main
 echo "checked out $(git log -1 --format='%h %s')"
 docker compose up -d --build --remove-orphans 2>&1 | tail -3
 git rev-parse HEAD > .git/tinkercart-deployed
