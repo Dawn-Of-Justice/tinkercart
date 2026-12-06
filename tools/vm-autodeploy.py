@@ -147,20 +147,16 @@ def bug_present_at(fault, commit):
 
 
 def find_fix(fault, head):
-    """The commit that removed the bug, and the last commit known to have it."""
+    """The newest commit that removed the bug (main is fixed, its parent had the bug), and the
+    last commit known to have it. Walks back from main over shop/ commits, one check each."""
     base = redis("GET", f"bug:baseline:{fault}")
     if not base or subprocess.run(["git", "merge-base", "--is-ancestor", base, head], cwd=ROOT).returncode != 0:
         base = git("rev-parse", "-q", "--verify", "fault-baseline^{commit}", check=False)
-    if base:
-        for c in git("rev-list", "--reverse", "--no-merges", f"{base}..{head}", "--", "shop/").split():
-            if bug_present_at(fault, c) is False:
-                return c, base
-        return None, base
-    # No baseline: walk back over recent shop commits for the change that removed it.
-    for c in git("rev-list", "--no-merges", "-n", "30", head, "--", "shop/").split():
-        if bug_present_at(fault, c) is False and bug_present_at(fault, f"{c}^") is True:
-            return c, None
-    return None, None
+    since = f"{base}..{head}" if base else head
+    for c in git("rev-list", "--no-merges", "-n", "40", since, "--", "shop/").split():  # newest first
+        if bug_present_at(fault, f"{c}^") is True:
+            return c, base
+    return None, base
 
 
 # ---- restore a fault's bug on Start ----
