@@ -251,6 +251,10 @@ def deploy(token, world_token):
         redis("SET", "deploy:subject", subject)
         for service in services_changed(files):
             record_deploy(world_token, service, author, subject, sha)
+        if not known or "tools/vm-autodeploy.py" in files:
+            redis("SET", "deploy:commit", new)
+            log("this deployer changed: restarting it")
+            sys.exit(0)  # systemd starts the new version
     if redis("GET", "deploy:commit") != new:
         redis("SET", "deploy:commit", new)
 
