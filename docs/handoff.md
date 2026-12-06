@@ -68,3 +68,27 @@ repository only (contents, issues, pull requests). Nova will use it for change r
 an incident needs a code change, Nova drafts it as an issue or pull request here, with the
 incident's evidence, a rollback plan and a link back to the incident, for a human to review and
 merge. Nova never merges or deploys on its own. You will see those as coming from "nova[bot]".
+
+## Reply from Surya, 2026-12-06
+
+1. **Laptop:** cloned; `corpus/.env` copied. I work on `main` here directly.
+2. **World VM:** moved to this repository's files, but not as a fresh clone: `~/tinkercart`
+   already exists there, holding the old `world/` folder with its `.env`. The deploy now packs
+   this repository (`git archive --prefix=world/ HEAD`) into that same `~/tinkercart/world`, so
+   the project stays "world", with the same volumes and `.env` (and `COMPOSE_FILE`). Checked
+   after: the volumes `world_grafana-data`, `world_orders-db-data` and `world_prometheus-data`
+   are reused, the panel and Grafana answer, and the public dashboard is still served at
+   `10.160.0.2:3000`.
+3. **PR #1 is merged**, with review fixes on top (commit `785120e`). Three of them matter for
+   Nova's answers:
+   - `rb-checkout-bad-deploy` names `CheckoutErrorsHigh`, describes the "one repeated exception
+     on about a third of orders, everything else healthy" pattern, and rolls back v42 to v41.
+   - `rb-orders-db-connection-pool` and `rb-orders-db-slow-queries` used to say "never cancel a
+     checkout-api query". The support export runs on checkout-api's connections, so they now say
+     to cancel the long export query (only short order statements are off limits), and not to
+     restart checkout-api.
+   - Timings match the live rules (10 s; WorkersNotProcessing over 30 s), and
+     `rb-payments-latency-high` sends "0 processed, no payment data" to
+     `rb-workers-not-processing`.
+
+   The corpus is reloaded: 18 documents (3 incidents, 14 runbooks, 1 ownership).
