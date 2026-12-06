@@ -18,11 +18,11 @@ Last reviewed 1 Nov 2026 by Priya. Next review: start of February.
 
 | Service | What it is | Owner | Backup | Runbooks |
 |---|---|---|---|---|
-| `checkout-api` | HTTP API customers hit when they press Pay | Arjun | Meera | `rb-checkout-timeouts` |
-| `order-queue` | Redis list between checkout and the workers | Priya | Arjun | `rb-checkout-timeouts` (queue section) |
-| `order-workers` | Background workers: charge the order, mark it paid | Priya | Arjun | `rb-checkout-timeouts` |
-| `orders-db` | Postgres, orders table and the finance export | Meera | Priya | none yet (action item from inc-2026-011) |
-| `payments-gateway` | Our side of the payment provider integration | Rohan | Meera | provider status page first, then `rb-checkout-timeouts` |
+| `checkout-api` | HTTP API customers hit when they press Pay | Arjun | Meera | `rb-checkout-timeouts`, `rb-checkout-errors`, `rb-checkout-bad-deploy`, `rb-checkout-tls-certificate` |
+| `order-queue` | Redis list between checkout and the workers | Priya | Arjun | `rb-order-queue-backlog`, `rb-order-queue-redis-memory`, `rb-checkout-timeouts` (queue section) |
+| `order-workers` | Background workers: charge the order, mark it paid | Priya | Arjun | `rb-workers-not-processing`, `rb-workers-crashloop`, `rb-checkout-timeouts` |
+| `orders-db` | Postgres, orders table and the finance export | Meera | Priya | `rb-orders-db-connection-pool` (the inc-2026-011 action item, done), `rb-orders-db-slow-queries` |
+| `payments-gateway` | Our side of the payment provider integration | Rohan | Meera | provider status page first, then `rb-payments-latency-high`, `rb-payments-declines-spike`, `rb-payments-provider-outage` |
 
 ## On-call
 
