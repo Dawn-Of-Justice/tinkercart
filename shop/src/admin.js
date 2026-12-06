@@ -3,11 +3,14 @@
 //   POST /faults/<name>/start     {"duration_s": 600}
 //   POST /faults/<name>/stop
 //   GET  /owners                  who owns each service
-// GET /deploys comes with the bad-deploy fault, after milestone 1.
+//   GET  /deploys?service=&since=  release history, oldest first; bad-deploy adds to it
+//   GET  /panel                   fault control panel (a page; no token to load it, its API calls send one)
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import Redis from 'ioredis';
 import { REDIS_URL, log } from './common.js';
 import { FAULTS, IMPLEMENTED, faultKey } from './faults.js';
+import { allDeploys, recordBadDeploy, recordRollback } from './deploys.js';
 
 const PORT = 8081;
 const TOKEN = process.env.WORLD_TOKEN;
@@ -27,6 +30,11 @@ const app = express();
 app.use(express.json());
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
+// The page itself holds no secrets; it asks for WORLD_TOKEN and sends it on every API call.
+const PANEL = fileURLToPath(new URL('./panel/index.html', import.meta.url));
+app.get('/', (_req, res) => res.redirect('/panel'));
+app.get('/panel', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PANEL));
+
 app.use((req, res, next) => {
   if (!TOKEN) return res.status(500).json({ ok: false, error: 'WORLD_TOKEN is not set on the server' });
   if (req.get('X-World-Token') !== TOKEN) return res.status(401).json({ ok: false, error: 'missing or wrong X-World-Token' });
@@ -34,6 +42,19 @@ app.use((req, res, next) => {
 });
 
 app.get('/owners', (_req, res) => res.json(OWNERS));
+
+app.get('/deploys', async (req, res) => {
+  const { service, since } = req.query;
+  let sinceMs = null;
+  if (since !== undefined) {
+    sinceMs = Date.parse(String(since));
+    if (Number.isNaN(sinceMs)) return res.status(400).json({ ok: false, error: 'since must be an RFC 3339 time, e.g. 2026-12-04T00:00:00Z' });
+  }
+  const list = (await allDeploys(redis))
+    .filter((d) => !service || d.service === service)
+    .filter((d) => sinceMs === null || Date.parse(d.at) >= sinceMs);
+  res.json(list);
+});
 
 app.get('/faults', async (_req, res) => {
   const ttls = await Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f))));
@@ -60,16 +81,25 @@ app.post('/faults/:name/start', async (req, res) => {
   if (!IMPLEMENTED.has(name)) return res.status(501).json({ ok: false, error: `${name} is not built yet` });
   const requested = Number(req.body?.duration_s ?? DEFAULT_DURATION_S);
   const duration = Math.max(1, Math.min(MAX_DURATION_S, Number.isFinite(requested) ? Math.round(requested) : DEFAULT_DURATION_S));
+  const wasActive = (await redis.exists(faultKey(name))) === 1;
   await redis.set(faultKey(name), JSON.stringify({ started_at: new Date().toISOString() }), 'EX', duration);
   log(`fault ${name} started for ${duration}s`);
+  if (name === 'bad-deploy' && !wasActive) {
+    const dep = await recordBadDeploy(redis);
+    log(`deploy ${dep.id} by ${dep.author}: ${dep.summary}`);
+  }
   res.json({ ok: true });
 });
 
 app.post('/faults/:name/stop', async (req, res) => {
   const name = checkName(req, res);
   if (!name) return;
-  await redis.del(faultKey(name));
+  const wasActive = (await redis.del(faultKey(name))) === 1;
   log(`fault ${name} stopped`);
+  if (name === 'bad-deploy' && wasActive) {
+    const dep = await recordRollback(redis);
+    if (dep) log(`deploy ${dep.id} by ${dep.author}: ${dep.summary}`);
+  }
   res.json({ ok: true });
 });
 

@@ -13,10 +13,11 @@ url: https://wiki.tinkercart.example/runbooks/rb-orders-db-connection-pool?v=1
 
 # Runbook: orders-db connection pool exhausted (v1)
 
-**Alert:** there is no alert for pool saturation in the Grafana rules today. inc-2026-011 lists a
-`DbPoolSaturated` ticket alert as done, but it is not in the provisioned rules. Until one exists,
-you arrive here from `CheckoutTimeoutsHigh` (severity: page), from `rb-checkout-timeouts` check 3,
-or from `db update failed` lines in the worker logs. **Dashboard:** TinkerCart — shop overview;
+**Alert:** `DbPoolSaturated` (`db_pool_in_use / db_pool_size` above 0.9 for one of the
+orders-db clients, checkout-api or order-workers, for 10 s). Severity: ticket. It was the
+inc-2026-011 action item. When the pool stays full, checkout waits and `CheckoutTimeoutsHigh`
+(severity: page) follows, so you may also arrive here from `rb-checkout-timeouts` check 3, or
+from `db update failed` lines in the worker logs. **Dashboard:** TinkerCart — shop overview;
 the metric is `db_pool_in_use / db_pool_size`.
 
 This runbook is the action item from inc-2026-011: "write an orders-db runbook".

@@ -3,6 +3,8 @@
 //
 // Fault `workers-stall`: the workers hang. The process stays up (worker_active does not
 // drop) but no job is taken, so the queue grows and checkout times out.
+// Fault `novel-disk-full`: orders-db cannot write, so marking an order paid fails (the charge
+// already went through: the order stays pending although the customer paid).
 import express from 'express';
 import Redis from 'ioredis';
 import pg from 'pg';
@@ -81,6 +83,7 @@ async function charge(job) {
 async function handle(job) {
   const { ok, declined, error, seconds } = await charge(job);
   try {
+    if (faults.isActive('novel-disk-full')) throw new Error('could not extend file "base/16384/16391": No space left on device');
     await pool.query('UPDATE orders SET status = $2, updated_at = now() WHERE id = $1', [job.orderId, ok ? 'paid' : 'failed']);
   } catch (e) {
     log(`db update failed order=${job.orderId}: ${e.message}`);

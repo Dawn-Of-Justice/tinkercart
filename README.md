@@ -27,7 +27,29 @@ docker compose up -d --build
 docker compose logs -f checkout-api
 ```
 
-## Faults (milestone 1: `workers-stall`, `payments-slow`)
+## Faults
+
+| Fault | What breaks | Page | Tickets |
+|---|---|---|---|
+| `workers-stall` | workers hang silently; queue grows, checkout times out | `CheckoutTimeoutsHigh` | `WorkersNotProcessing`, `OrderQueueBacklog` |
+| `payments-slow` | payment provider takes ~5 s per charge; same symptoms, opposite fix (do not restart) | `CheckoutTimeoutsHigh` | `PaymentsLatencyHigh`, `OrderQueueBacklog` |
+| `bad-deploy` | ships checkout-api v42 with a bug that fails ~30% of orders fast (`TypeError`, 500); writes the deploy, and its rollback on stop | `CheckoutErrorsHigh` | – |
+| `db-pool-exhausted` | a runaway "support export" query holds all of checkout's database connections; orders wait, then 504. On stop the query is cancelled | `CheckoutTimeoutsHigh` | `DbPoolSaturated` |
+| `novel-disk-full` | orders-db's disk fills in ~20 s; every write fails (500). Nothing in the corpus covers it, on purpose | `CheckoutErrorsHigh` | `DiskSpaceLow` |
+
+Each fault pages exactly once.
+
+**Control panel.** The admin service serves a page at `/panel`: one card per fault (what
+breaks, what it pages, a duration, Start/Stop, a countdown while live) and the recent deploys.
+It asks once for `WORLD_TOKEN` and keeps it in the browser. Port 8081 is bound to localhost on
+the VM, so open it through an SSH tunnel:
+
+```sh
+gcloud compute ssh tinkercart-world --zone asia-south1-a --ssh-flag="-N" --ssh-flag="-L 8081:localhost:8081"
+# then browse http://localhost:8081/panel
+```
+
+Or use the admin API directly:
 
 ```sh
 TOKEN=$(grep ^WORLD_TOKEN= .env | cut -d= -f2)
@@ -37,16 +59,26 @@ curl -s -X POST -H "X-World-Token: $TOKEN" -H 'Content-Type: application/json' \
 curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/stop
 ```
 
+## Deploy history
+
+`GET /deploys?service=<s>&since=<RFC3339>` on the admin API (header `X-World-Token`), oldest
+first. It starts with the releases in `shop/src/deploys.js` (the last three match Discord
+`#deploys`); `bad-deploy` adds the next checkout-api version when it starts and a rollback
+record when it is stopped (not when it times out by itself).
+
 ## Alerts
 
 | Rule | Service | Severity | Goes to | Fires when |
 |---|---|---|---|---|
-| `CheckoutTimeoutsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | checkout p95 > 2 s for 3 min |
-| `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed for 2 min while the queue is not empty |
-| `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 3 min |
-| `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 3 min |
+| `CheckoutTimeoutsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | checkout p95 > 2 s for 10 s |
+| `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed in 30 s while the queue is not empty, for 10 s |
+| `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 10 s |
+| `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 10 s |
+| `CheckoutErrorsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | > 5% of orders fail with a 5xx other than 504, for 10 s |
+| `DbPoolSaturated` | orders-db | ticket | Discord #alerts | any client's connection pool > 90% in use, for 10 s |
+| `DiskSpaceLow` | orders-db | ticket | Discord #alerts | orders-db volume < 10% free, for 10 s |
 
-One `workers-stall` gives one page and two tickets. The Discord webhook URL goes in `.env`
+`CheckoutErrorsHigh` leaves out 504s, so a timeout fault never pages twice. The Discord webhook URL goes in `.env`
 as `DISCORD_ALERTS_WEBHOOK_URL` (a secret; until it is set, ticket deliveries fail harmlessly).
 
 ### The page in detail
@@ -55,7 +87,8 @@ Provisioned from `grafana/provisioning/alerting/`: the rule, the `earshot` webho
 point (HMAC-SHA256 over `timestamp:body`, headers `X-Grafana-Alerting-Signature` and
 `X-Grafana-Alerting-Timestamp`) and the policy (`severity=page` to Nova and a copy to
 `#alerts`, grouped by `alertname, service`). Nova briefs only from its webhook, so there is
-still one briefing per fault. `workers-stall` fires it about 3.5 minutes after the fault starts;
+still one briefing per fault. `workers-stall` fires it about 40-50 s after the fault starts (the
+waits are short on purpose, for demo pacing; real teams often hold 2-5 min to avoid false pages);
 the resolved message follows about 1.5 minutes after `stop`.
 
 To test without Nova, run the request catcher on Nova's port (only where Nova is not the
