@@ -25,6 +25,21 @@ const PUBLIC_PORT = Number(process.env.PUBLIC_PORT || 8082);
 
 const TOKEN = process.env.WORLD_TOKEN;
 const DEPLOYED_SRC = process.env.DEPLOYED_SHOP_SRC || '/deployed/shop/src';
+const GRAFANA_URL = process.env.GRAFANA_URL || 'http://grafana:3000';
+
+// Page alerts still firing or pending (from Grafana, anonymous read). While one is, a new fault
+// that pages the same alert would get no page of its own, so Start waits for it to clear.
+async function pagesClearing() {
+  try {
+    const r = await fetch(`${GRAFANA_URL}/api/prometheus/grafana/api/v1/alerts`, { signal: AbortSignal.timeout(3000) });
+    const alerts = (await r.json()).data?.alerts || [];
+    return [...new Set(alerts
+      .filter((a) => a.labels?.severity === 'page' && a.labels?.grafana_folder === 'TinkerCart' && /^(alerting|firing|pending)/i.test(a.state || ''))
+      .map((a) => a.labels.alertname))];
+  } catch {
+    return []; // Grafana unreachable: do not block faults
+  }
+}
 
 // Is the fault's bug still in the deployed shop code? true, false, or null (cannot tell).
 function bugPresent(name) {
@@ -90,13 +105,15 @@ routes.get('/deploys', async (req, res) => {
 // A fault runs until someone stops it, like a real incident. Only a start that asked for
 // duration_s has an end time (TTL); ttl -1 means "on, no end".
 routes.get('/faults', async (_req, res) => {
-  const [values, ttls, lasts, restoring, confirming] = await Promise.all([
+  const [values, ttls, lasts, restoring, confirming, clearing] = await Promise.all([
     redis.mget(FAULTS.map(faultKey)),
     Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f)))),
     Promise.all(FAULTS.map((f) => redis.hgetall(lastKey(f)))),
     Promise.all(FAULTS.map((f) => redis.hgetall(restoringKey(f)))),
     Promise.all(FAULTS.map((f) => redis.hgetall(confirmingKey(f)))),
+    pagesClearing(),
   ]);
+  res.set('X-Pages-Clearing', clearing.join(','));
   res.json(FAULTS.map((name, i) => {
     let startedAt = null;
     try { startedAt = values[i] ? JSON.parse(values[i]).started_at || null : null; } catch { /* old value */ }
@@ -132,6 +149,13 @@ routes.post('/faults/:name/start', async (req, res) => {
   if (!IMPLEMENTED.has(name)) return res.status(501).json({ ok: false, error: `${name} is not built yet` });
   const requested = req.body?.duration_s === undefined ? null : Number(req.body.duration_s);
   const duration = Number.isFinite(requested) && requested > 0 ? Math.min(MAX_DURATION_S, Math.round(requested)) : null;
+  if (!(await redis.exists(faultKey(name)))) {
+    const anyActive = (await redis.mget(FAULTS.map(faultKey))).some((v) => v !== null);
+    const clearing = anyActive ? [] : await pagesClearing();
+    if (clearing.length) {
+      return res.status(409).json({ ok: false, clearing, error: `The last fault's page (${clearing.join(', ')}) is still clearing. Wait about a minute, until it resolves, so this fault gets its own page.` });
+    }
+  }
   if (req.app.locals.public === true) {
     const others = (await Promise.all(FAULTS.map(async (f) => (f !== name && (await redis.exists(faultKey(f)))) ? f : null))).filter(Boolean);
     if (others.length) return res.status(409).json({ ok: false, error: `${others[0]} is already running: one fault at a time. Stop it first.` });

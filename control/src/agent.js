@@ -24,7 +24,10 @@ import path from 'node:path';
 import Redis from 'ioredis';
 import pg from 'pg';
 import { REDIS_URL, DATABASE_URL, log, sleep } from './common.js';
-import { FAULTS, FIXABLE, faultKey, lastKey, runKey, confirmingKey, DEPLOY_COMMIT, DEPLOY_SUBJECT } from './faults.js';
+import { FAULTS, FIXABLE, faultKey, lastKey, runKey, confirmingKey, DEPLOY_COMMIT, DEPLOY_SUBJECT, DEPLOY_SHOP_COMMIT } from './faults.js';
+
+// Only a deploy that changed the shop's code can be a fix.
+const shopCommit = async () => (await redis.get(DEPLOY_SHOP_COMMIT)) || (await redis.get(DEPLOY_COMMIT)) || '';
 import { currentVersion } from './deploys.js';
 
 const CHECKOUT_URL = process.env.CHECKOUT_URL || 'http://checkout-api:8080';
@@ -91,7 +94,7 @@ async function healthy(fault) {
 const healthySince = {};   // fault -> ms when it became healthy after a deploy
 const resolved = new Set(); // ended by a fix, not by Stop
 async function checkFixed(fault) {
-  const [deployed, run] = await Promise.all([redis.get(DEPLOY_COMMIT), redis.hgetall(runKey(fault))]);
+  const [deployed, run] = await Promise.all([shopCommit(), redis.hgetall(runKey(fault))]);
   const notYet = async () => { delete healthySince[fault]; await redis.del(confirmingKey(fault)); };
   if (!deployed || !run.commit || deployed === run.commit) return notYet();
   if (!(await healthy(fault))) {
@@ -197,7 +200,7 @@ for (;;) {
     for (const f of FIXABLE) {
       // After an agent restart (a deploy of control/), keep the commit the run started on.
       if (started(f) && !(firstRound && (await redis.hexists(runKey(f), 'commit')))) {
-        await redis.hset(runKey(f), { commit: (await redis.get(DEPLOY_COMMIT)) || '' });
+        await redis.hset(runKey(f), { commit: await shopCommit() });
         resolved.delete(f);
       }
       if (stopped(f)) await redis.del(runKey(f), confirmingKey(f));

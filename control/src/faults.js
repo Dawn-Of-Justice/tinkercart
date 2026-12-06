@@ -18,6 +18,7 @@ export const runKey = (name) => `fault:run:${name}`;     // hash: the deployed c
 export const confirmingKey = (name) => `fault:confirming:${name}`; // hash: a new deploy being checked
 export const DEPLOY_COMMIT = 'deploy:commit';           // set by the deployer after each deploy
 export const DEPLOY_SUBJECT = 'deploy:subject';
+export const DEPLOY_SHOP_COMMIT = 'deploy:shop-commit'; // the last deploy that changed shop/ code
 export const RESTORES = 'demo:restore';                 // faults whose bug the deployer must restore
 export const restoringKey = (name) => `fault:restoring:${name}`; // hash: a restore in progress
 export const baselineKey = (name) => `bug:baseline:${name}`;     // a deployed commit with the bug

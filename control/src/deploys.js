@@ -8,6 +8,45 @@
 
 export const DEPLOYS_KEY = 'deploys:log';
 
+// Each new record is also posted to Discord #deploys, like the release log seeded there
+// (DISCORD_DEPLOYS_WEBHOOK_URL, a secret in .env; without it nothing is posted).
+const DEPLOYS_WEBHOOK = process.env.DISCORD_DEPLOYS_WEBHOOK_URL || '';
+const REPO_URL = 'https://github.com/Dawn-Of-Justice/tinkercart';
+function ist(iso) {
+  return new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
+}
+async function postToDiscord(rec) {
+  if (!DEPLOYS_WEBHOOK) return;
+  const rollback = Boolean(rec.rollback_of);
+  const fields = [
+    { name: 'When', value: ist(rec.at), inline: true },
+    { name: 'By', value: rec.author || 'unknown', inline: true },
+  ];
+  if (rec.commit) fields.push({ name: 'Commit', value: `[${rec.commit.slice(0, 7)}](${REPO_URL}/commit/${rec.commit})`, inline: true });
+  const embed = {
+    title: rollback ? `Rolled back · ${rec.service} to ${rec.version}` : `Deployed · ${rec.service} ${rec.version}`,
+    description: rec.summary,
+    color: rollback ? 0xF59E0B : 0x16A34A,
+    fields,
+    footer: { text: 'release log' },
+  };
+  try {
+    const r = await fetch(DEPLOYS_WEBHOOK, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ embeds: [embed], allowed_mentions: { parse: [] } }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) console.log(`#deploys post failed: HTTP ${r.status}`);
+  } catch (e) {
+    console.log(`#deploys post failed: ${e.message}`);
+  }
+}
+async function save(redis, rec) {
+  await redis.rpush(DEPLOYS_KEY, JSON.stringify(rec));
+  postToDiscord(rec);
+  return rec;
+}
+
 // Times are UTC (IST minus 5:30).
 export const SEED = [
   { id: 'dep-checkout-api-v38', service: 'checkout-api', version: 'v38', at: '2026-10-29T06:10:00Z', author: 'arjun', summary: 'Address form: PIN code lookup moved to the new geo service' },
@@ -55,8 +94,7 @@ export async function recordDeploy(redis, { service, author, summary, commit }) 
     summary: summary || 'deploy',
     ...(commit ? { commit } : {}),
   };
-  await redis.rpush(DEPLOYS_KEY, JSON.stringify(rec));
-  return rec;
+  return save(redis, rec);
 }
 
 // bad-deploy start: ship the next version of checkout-api.
@@ -72,8 +110,7 @@ export async function recordBadDeploy(redis) {
     author: BAD_DEPLOY.author,
     summary: BAD_DEPLOY.summary,
   };
-  await redis.rpush(DEPLOYS_KEY, JSON.stringify(rec));
-  return rec;
+  return save(redis, rec);
 }
 
 // bad-deploy stop: roll back to the version before the bad one.
@@ -91,6 +128,5 @@ export async function recordRollback(redis) {
     summary: `Rollback of ${bad.version} to ${good.version}: orders failing after ${bad.version}`,
     rollback_of: bad.id,
   };
-  await redis.rpush(DEPLOYS_KEY, JSON.stringify(rec));
-  return rec;
+  return save(redis, rec);
 }

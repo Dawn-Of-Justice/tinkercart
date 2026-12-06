@@ -210,6 +210,7 @@ def restore(fault, token, world_token):
             f.write(new)
         subject = git("log", "-1", "--format=%s", new)
         redis("SET", "deploy:subject", subject)
+        redis("SET", "deploy:shop-commit", new)
         redis("SET", "deploy:commit", new)
         log(f"{fault}: bug restored and deployed as {new[:7]} in {time.time() - t0:.0f}s ({' '.join(services)})")
         for s in services:
@@ -250,6 +251,8 @@ def deploy(token, world_token):
         with open(STATE, "w") as f:
             f.write(new)
         redis("SET", "deploy:subject", subject)
+        if not known or any(f.startswith("shop/") for f in files):
+            redis("SET", "deploy:shop-commit", new)
         for service in services_changed(files):
             record_deploy(world_token, service, author, subject, sha)
         if not known or "tools/vm-autodeploy.py" in files:

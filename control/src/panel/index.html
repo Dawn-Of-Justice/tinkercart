@@ -218,6 +218,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 let token = localStorage.getItem('worldToken') || '';
 let state = {};            // name -> { active, ends_at, total }
 let lastDeployIds = null;
+let clearing = [];         // page alerts still firing from the last fault
 
 async function api(path, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
@@ -394,10 +395,13 @@ async function loadDeploys() {
 async function refresh() {
   if ($('tokenVeil').classList.contains('open')) return;   // waiting for a token
   try {
+    const res = await fetch('/faults', { headers: token ? { 'X-World-Token': token } : {} });
+    clearing = (res.headers.get('X-Pages-Clearing') || '').split(',').filter(Boolean);
     const list = await api('/faults');
     for (const f of list) state[f.name] = { active: f.active, started_at: f.started_at, last: f.last, restoring: f.restoring, confirming: f.confirming };
     const n = list.filter((f) => f.active).length;
-    setStatus(true, n ? `${n} fault${n > 1 ? 's' : ''} live` : 'Connected · shop healthy');
+    setStatus(true, n ? `${n} fault${n > 1 ? 's' : ''} live`
+      : clearing.length ? `Last page clearing (${clearing.join(', ')}) · wait before starting` : 'Connected · shop healthy');
     render();
     await loadDeploys();
   } catch (e) {

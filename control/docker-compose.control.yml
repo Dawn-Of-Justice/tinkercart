@@ -24,6 +24,7 @@ services:
       REDIS_URL: redis://order-queue:6379
       WORLD_TOKEN: ${WORLD_TOKEN:?set WORLD_TOKEN in .env}
       DEPLOYED_SHOP_SRC: /deployed/shop/src
+      DISCORD_DEPLOYS_WEBHOOK_URL: ${DISCORD_DEPLOYS_WEBHOOK_URL:-}   # secret; posts deploys to #deploys
     volumes:
       - ./shop/src:/deployed/shop/src:ro   # the deployed shop code, for repro.mjs on Start
     ports:
