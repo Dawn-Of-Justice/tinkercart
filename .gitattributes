@@ -1,0 +1,2 @@
+# Shell scripts run on Linux (the VM): keep LF even in archives built on Windows.
+*.sh text eol=lf
