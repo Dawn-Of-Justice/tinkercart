@@ -1,7 +1,7 @@
 # Handoff: TinkerCart has its own repository (6 Dec 2026)
 
 From Salo (Nova side) to Surya. TinkerCart used to be the `world/` folder of
-[Dawn-Of-Justice/earshot-incident-response](https://github.com/Dawn-Of-Justice/earshot-incident-response).
+[Dawn-Of-Justice/nova-incident-response](https://github.com/Dawn-Of-Justice/nova-incident-response).
 It now lives here, in **[Dawn-Of-Justice/tinkercart](https://github.com/Dawn-Of-Justice/tinkercart)**
 (public), and the Nova repository has only Nova in it. Nothing about how TinkerCart runs has
 changed.
@@ -17,7 +17,7 @@ changed.
   here (11 new runbooks; the 12th, `rb-checkout-errors`, was dropped in favour of yours). The
   old PR in the Nova repo is closed with a pointer.
 - **The contract stays in the Nova repository**, at
-  [docs/contract.md](https://github.com/Dawn-Of-Justice/earshot-incident-response/blob/main/docs/contract.md),
+  [docs/contract.md](https://github.com/Dawn-Of-Justice/nova-incident-response/blob/main/docs/contract.md),
   because both sides read it. Same rule as before: a change is a commit of its own there,
   announced the same day. The 0.7 rename to `nova` you planned is still yours to do there.
 - **`fixtures/` stays in the Nova repository**: only Nova's tests use them.
