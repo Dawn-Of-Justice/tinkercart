@@ -119,6 +119,9 @@ services:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_SERVER_ROOT_URL: http://localhost:3000/
+      # Public, read-only links for the #alerts messages (contact-points.yaml). Not secrets.
+      NOVA_LINKS_URL: ${NOVA_LINKS_URL:-https://nova-links-689415686498.asia-south1.run.app}
+      GRAFANA_PUBLIC_DASHBOARD_TOKEN: ${GRAFANA_PUBLIC_DASHBOARD_TOKEN:-b68c780d485a4451afbfb8b57e920ff7}
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/shop-overview.json
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"

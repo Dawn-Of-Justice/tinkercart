@@ -28,3 +28,15 @@ contactPoints:
         settings:
           url: $DISCORD_ALERTS_WEBHOOK_URL
           use_discord_username: false
+          # Our own message: Grafana's default lists Source / Silence / Dashboard / Panel links on
+          # its root URL (localhost:3000), which open nowhere outside the VM. These link to the
+          # public, read-only pages instead (Nova's link service): the runbook's current version,
+          # and the shared shop dashboard. No Go-template variables here: $ is for env values.
+          title: >-
+            [{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} on {{ .CommonLabels.service }} ({{ .CommonLabels.severity }})
+          message: |-
+            {{ range .Alerts }}{{ if eq .Status "firing" }}🔴{{ else }}✅{{ end }} **{{ .Annotations.summary }}**
+            {{ .Annotations.description }}
+            {{ if .Annotations.runbook_id }}Runbook: ${NOVA_LINKS_URL}/runbooks/{{ .Annotations.runbook_id }}
+            {{ end }}{{ end }}Dashboard (read-only): ${NOVA_LINKS_URL}/public-dashboards/${GRAFANA_PUBLIC_DASHBOARD_TOKEN}
+            {{ if eq .CommonLabels.severity "page" }}Paged: Nova is briefing this in #incidents.{{ end }}
