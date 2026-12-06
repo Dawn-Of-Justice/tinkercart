@@ -96,8 +96,9 @@ async function fillDisk() {
     while (filling) {
       const now = await fs.promises.statfs(DISK_DIR);
       const free = now.bavail * now.bsize;
-      if (free > 512 * 1024) {
-        try { await fh.write(chunk.subarray(0, Math.min(chunk.length, free - 256 * 1024))); } catch { /* full */ }
+      // Take every free byte: orders-db fails at its next page or WAL write, as on a real full disk.
+      if (free > 0) {
+        try { await fh.write(chunk.subarray(0, Math.min(chunk.length, free))); } catch { /* full */ }
       }
       await sleep(250);
     }
