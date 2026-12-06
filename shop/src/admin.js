@@ -4,6 +4,8 @@
 //   POST /faults/<name>/stop
 //   GET  /owners                  who owns each service
 //   GET  /deploys?service=&since=  release history, oldest first; bad-deploy adds to it
+//   GET  /panel                   fault control panel (a page; no token to load it, its API calls send one)
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import Redis from 'ioredis';
 import { REDIS_URL, log } from './common.js';
@@ -27,6 +29,11 @@ const OWNERS = [
 const app = express();
 app.use(express.json());
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
+
+// The page itself holds no secrets; it asks for WORLD_TOKEN and sends it on every API call.
+const PANEL = fileURLToPath(new URL('./panel/index.html', import.meta.url));
+app.get('/', (_req, res) => res.redirect('/panel'));
+app.get('/panel', (_req, res) => res.set('Cache-Control', 'no-store').sendFile(PANEL));
 
 app.use((req, res, next) => {
   if (!TOKEN) return res.status(500).json({ ok: false, error: 'WORLD_TOKEN is not set on the server' });

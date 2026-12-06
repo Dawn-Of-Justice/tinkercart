@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinkerCart · Fault control panel</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%230F4C5C'/%3E%3Cpolygon points='31,42 108,42 99,72 38,72' fill='%23F7931E'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --teal: #0F4C5C; --teal-2: #13606F; --saffron: #F7931E;
+    --bg: #F5F3EE; --card: #FFFFFF; --ink: #1B2428; --muted: #5E6B70; --line: #E4E0D8;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: 0.88em; }
+
+  header { background: var(--teal); color: #fff; }
+  .bar { max-width: 1120px; margin: 0 auto; padding: 18px 24px; display: flex; align-items: center; gap: 14px; }
+  .bar svg { width: 40px; height: 40px; flex: none; }
+  .bar h1 { font-size: 19px; margin: 0; font-weight: 650; letter-spacing: 0.2px; }
+  .bar .sub { font-size: 13px; opacity: 0.75; }
+  .bar .spacer { flex: 1; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 13px; background: rgba(255,255,255,0.1);
+    padding: 6px 12px; border-radius: 999px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #9AA5A9; }
+  .dot.ok { background: #4ADE80; } .dot.bad { background: #F87171; }
+  .linkbtn { background: none; border: 0; color: #fff; opacity: 0.75; font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; }
+
+  main { max-width: 1120px; margin: 0 auto; padding: 24px; }
+  .intro { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 22px; display: grid;
+    grid-template-columns: 1fr auto; gap: 18px; align-items: start; }
+  .intro h2 { margin: 0 0 6px; font-size: 16px; }
+  .intro p { margin: 0 0 6px; color: var(--muted); }
+  .intro p:last-child { margin-bottom: 0; }
+  .warn { background: #FFF6E9; border: 1px solid #F7D7A8; color: #7A4A0B; border-radius: 10px; padding: 10px 14px;
+    font-size: 13.5px; max-width: 320px; }
+  .warn b { display: block; margin-bottom: 2px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; margin-top: 22px; }
+  .card { --accent: #888; --tint: #eee; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    overflow: hidden; display: flex; flex-direction: column; transition: box-shadow 0.2s, border-color 0.2s; position: relative; }
+  .card::before { content: ""; height: 5px; background: var(--accent); }
+  .card.live { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent), 0 8px 24px rgba(0,0,0,0.06); }
+  .card .body { padding: 18px 20px 14px; flex: 1; }
+  .head { display: flex; gap: 12px; align-items: center; }
+  .icon { width: 42px; height: 42px; border-radius: 12px; background: var(--tint); color: var(--accent);
+    display: grid; place-items: center; flex: none; }
+  .icon svg { width: 22px; height: 22px; }
+  .title { font-weight: 650; font-size: 16px; line-height: 1.25; }
+  .title code { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .badge { margin-left: auto; font-size: 11.5px; font-weight: 700; letter-spacing: 0.6px; padding: 3px 9px; border-radius: 999px;
+    background: #EEF0F1; color: var(--muted); white-space: nowrap; }
+  .card.live .badge { background: var(--accent); color: #fff; animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.55; } }
+  .what { margin: 14px 0 12px; color: #34403F; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; font-size: 12.5px; }
+  .row .k { color: var(--muted); width: 58px; flex: none; }
+  .chip { padding: 2px 8px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .chip.page { background: #FDE8E8; color: #9B1C1C; }
+  .chip.ticket { background: #EEF0F1; color: #46545A; }
+  .chip.none { color: var(--muted); padding-left: 0; }
+  .tag { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--tint); color: var(--accent); }
+  .tag.kind { background: #F1EFEA; color: #5A5245; font-weight: 500; }
+
+  .foot { border-top: 1px solid var(--line); padding: 12px 20px; display: flex; gap: 10px; align-items: center; background: #FBFAF7; }
+  select { font: inherit; font-size: 13.5px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+  button.act { font: inherit; font-size: 14px; font-weight: 600; border-radius: 8px; padding: 7px 16px; cursor: pointer; border: 1px solid transparent; }
+  button.start { background: var(--accent); color: #fff; margin-left: auto; }
+  button.start:hover { filter: brightness(1.08); }
+  button.stop { background: #fff; color: var(--ink); border-color: #CBD1D3; margin-left: auto; }
+  button.stop:hover { border-color: var(--ink); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .count { font-variant-numeric: tabular-nums; font-size: 13.5px; color: var(--muted); }
+  .count b { color: var(--ink); font-size: 15px; }
+  .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width 1s linear; }
+
+  section.deploys { margin-top: 26px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; }
+  section.deploys h3 { margin: 0 0 10px; font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  td, th { text-align: left; padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; border-top: 0; font-size: 12.5px; }
+  tr.new td { background: #FFF6E9; }
+  .muted { color: var(--muted); }
+
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--ink); color: #fff;
+    padding: 10px 18px; border-radius: 10px; font-size: 14px; opacity: 0; transition: 0.25s; pointer-events: none; }
+  .toast.show { opacity: 1; transform: translateX(-50%); }
+
+  .veil { position: fixed; inset: 0; background: rgba(15, 30, 35, 0.45); display: none; place-items: center; padding: 20px; }
+  .veil.open { display: grid; }
+  .dialog { background: #fff; border-radius: 16px; max-width: 430px; width: 100%; padding: 22px 24px; box-shadow: 0 20px 60px rgba(0,0,0,0.25); }
+  .dialog h3 { margin: 0 0 8px; font-size: 17px; }
+  .dialog p { margin: 0 0 12px; color: var(--muted); }
+  .dialog input { width: 100%; font: inherit; padding: 9px 11px; border: 1px solid #CBD1D3; border-radius: 8px; }
+  .dialog .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+  .dialog .err { color: #B91C1C; font-size: 13px; min-height: 18px; margin-top: 6px; }
+  button.plain { background: #fff; border: 1px solid #CBD1D3; color: var(--ink); }
+  button.primary { background: var(--teal); color: #fff; }
+
+  @media (max-width: 720px) { .intro { grid-template-columns: 1fr; } .warn { max-width: none; } .bar .sub { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <svg viewBox="0 0 128 128" aria-hidden="true">
+      <rect width="128" height="128" rx="28" fill="#13606F"/>
+      <polygon points="31,42 108,42 99,72 38,72" fill="#F7931E"/>
+      <line x1="58" y1="45" x2="58" y2="69" stroke="#13606F" stroke-width="4" stroke-linecap="round"/>
+      <line x1="80" y1="45" x2="80" y2="69" stroke="#13606F" stroke-width="4" stroke-linecap="round"/>
+      <path d="M16 30 H28 L40 82 H100" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="48" cy="98" r="9" fill="#fff"/><circle cx="92" cy="98" r="9" fill="#fff"/>
+    </svg>
+    <div>
+      <h1>Fault control panel</h1>
+      <div class="sub">TinkerCart world · admin</div>
+    </div>
+    <div class="spacer"></div>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
+    <button class="linkbtn" id="changeToken" type="button">Token</button>
+  </div>
+</header>
+
+<main>
+  <div class="intro">
+    <div>
+      <h2>Break the shop on purpose, then watch Nova handle it</h2>
+      <p>Each card below is one fault you can switch on in the TinkerCart shop. Starting a fault makes the real services misbehave;
+        Grafana notices within about 45 seconds, pages Nova, and Nova pages the on-call engineer.
+        Stopping a fault puts the shop back to normal; the alert clears about a minute later.</p>
+      <p>A fault also switches itself off when its time runs out, so a forgotten one can't run all night.</p>
+      <div class="legend">
+        <span><span class="chip page">page</span> wakes someone up</span>
+        <span><span class="chip ticket">ticket</span> context only, no page</span>
+        <span><span class="tag" style="--tint:#EEF0F1;--accent:#46545A">tag</span> what makes it tricky</span>
+      </div>
+    </div>
+    <div class="warn"><b>⚠ This pages real people.</b>Tell the team in Discord before you start a fault,
+      or silence the TinkerCart alerts in Grafana if you only want to test.</div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <section class="deploys">
+    <h3>Recent deploys <span class="muted" style="font-weight:400">· <code>bad-deploy</code> adds a release here, and a rollback when stopped</span></h3>
+    <table><thead><tr><th>When</th><th>Service</th><th>Version</th><th>By</th><th>Change</th></tr></thead>
+      <tbody id="deploys"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody></table>
+  </section>
+</main>
+
+<div class="veil" id="tokenVeil">
+  <form class="dialog" id="tokenForm">
+    <h3>Enter the world token</h3>
+    <p>The admin API needs <code>WORLD_TOKEN</code> from the world VM's <code>.env</code>. It's kept in this browser only.</p>
+    <input id="tokenInput" type="password" autocomplete="off" placeholder="WORLD_TOKEN">
+    <div class="err" id="tokenErr"></div>
+    <div class="btns"><button class="act primary" type="submit">Connect</button></div>
+  </form>
+</div>
+
+<div class="veil" id="confirmVeil">
+  <div class="dialog">
+    <h3 id="confirmTitle">Start fault?</h3>
+    <p id="confirmText"></p>
+    <div class="btns">
+      <button class="act plain" type="button" id="confirmNo">Cancel</button>
+      <button class="act primary" type="button" id="confirmYes">Start fault</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const ICONS = {
+  pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>',
+  clock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="13" height="9" rx="2"/><path d="M2.5 8.5h13"/><circle cx="17" cy="16" r="5" fill="#fff"/><path d="M17 13.5V16l1.6 1.2"/></svg>',
+  rocket: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/><path d="M10 17l4 3M14 17l-4 3" stroke-width="1.6"/></svg>',
+  db: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/><path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>',
+  disk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M5 13l2.5-8h9L19 13"/><circle cx="16.5" cy="16.5" r="0.6" fill="currentColor"/><path d="M6.5 16.5h5"/></svg>',
+};
+
+// One entry per fault, in the order they make sense to demo. Colours keep them apart at a glance.
+const FAULTS = [
+  { name: 'workers-stall', title: 'Workers stall', icon: 'pause', accent: '#D97706', tint: '#FEF3E2', kind: 'timeouts',
+    what: 'Order workers hang silently. The queue grows and checkout starts timing out (504). Fix: restart the workers.',
+    page: ['CheckoutTimeoutsHigh'], tickets: ['WorkersNotProcessing', 'OrderQueueBacklog'], tags: ['look-alike'] },
+  { name: 'payments-slow', title: 'Payments slow', icon: 'clock', accent: '#7C3AED', tint: '#F1EBFE', kind: 'timeouts',
+    what: 'The payment provider takes about 5 s per charge. Same symptoms as a worker stall, opposite fix: do not restart.',
+    page: ['CheckoutTimeoutsHigh'], tickets: ['PaymentsLatencyHigh', 'OrderQueueBacklog'], tags: ['look-alike'] },
+  { name: 'bad-deploy', title: 'Bad deploy', icon: 'rocket', accent: '#E11D48', tint: '#FDE9EE', kind: 'errors',
+    what: 'Ships a new checkout-api release with a bug: about 30% of orders fail at once with a TypeError (500). Stopping records a rollback.',
+    page: ['CheckoutErrorsHigh'], tickets: [], tags: ['writes deploy history'] },
+  { name: 'db-pool-exhausted', title: 'DB pool exhausted', icon: 'db', accent: '#2563EB', tint: '#E8F0FE', kind: 'timeouts',
+    what: 'A runaway "support export" query holds every database connection. Orders wait, then 504. Stopping cancels the query.',
+    page: ['CheckoutTimeoutsHigh'], tickets: ['DbPoolSaturated'], tags: [] },
+  { name: 'novel-disk-full', title: 'Disk full (novel)', icon: 'disk', accent: '#0F766E', tint: '#E3F4F1', kind: 'errors',
+    what: "orders-db's disk fills in about 20 s and every write fails (500). Nothing in the runbooks or past incidents covers it.",
+    page: ['CheckoutErrorsHigh'], tickets: ['DiskSpaceLow'], tags: ['no precedent'] },
+];
+const DURATIONS = [[120, '2 min'], [300, '5 min'], [600, '10 min'], [900, '15 min'], [1800, '30 min']];
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let token = localStorage.getItem('worldToken') || '';
+let state = {};            // name -> { active, ends_at, total }
+let lastDeployIds = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { ...opts, headers: { 'X-World-Token': token, 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+  if (res.status === 401) { askToken('That token was not accepted.'); throw new Error('unauthorised'); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
+function setStatus(ok, text) { $('dot').className = 'dot ' + (ok ? 'ok' : 'bad'); $('statusText').textContent = text; }
+
+function askToken(err) {
+  $('tokenErr').textContent = err || '';
+  $('tokenInput').value = '';
+  $('tokenVeil').classList.add('open');
+  setTimeout(() => $('tokenInput').focus(), 50);
+}
+$('tokenForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  token = $('tokenInput').value.trim();
+  if (!token) return;
+  localStorage.setItem('worldToken', token);
+  $('tokenVeil').classList.remove('open');
+  refresh();
+});
+$('changeToken').addEventListener('click', () => askToken());
+
+let confirmResolve = null;
+function confirmStart(f, label) {
+  $('confirmTitle').textContent = `Start ${f.title.toLowerCase()} for ${label}?`;
+  $('confirmText').textContent = `This will page the on-call engineer through Nova (${f.page.join(', ')}) unless the TinkerCart alerts are silenced in Grafana.`;
+  $('confirmYes').style.background = f.accent;
+  $('confirmVeil').classList.add('open');
+  return new Promise((r) => { confirmResolve = r; });
+}
+function closeConfirm(v) { $('confirmVeil').classList.remove('open'); if (confirmResolve) confirmResolve(v); confirmResolve = null; }
+$('confirmYes').onclick = () => closeConfirm(true);
+$('confirmNo').onclick = () => closeConfirm(false);
+
+function chips(row, list, cls) {
+  if (!list.length) { row.append(el('span', 'chip none', '–')); return; }
+  list.forEach((n) => row.append(el('span', 'chip ' + cls, n)));
+}
+
+function buildCards() {
+  const grid = $('grid');
+  for (const f of FAULTS) {
+    const card = el('article', 'card');
+    card.id = 'card-' + f.name;
+    card.style.setProperty('--accent', f.accent);
+    card.style.setProperty('--tint', f.tint);
+
+    const body = el('div', 'body');
+    const head = el('div', 'head');
+    const icon = el('div', 'icon'); icon.innerHTML = ICONS[f.icon];
+    const title = el('div', 'title', f.title); title.append(el('code', null, f.name));
+    const badge = el('span', 'badge', 'OFF');
+    head.append(icon, title, badge);
+
+    const what = el('p', 'what', f.what);
+    const r1 = el('div', 'row'); r1.append(el('span', 'k', 'Pages')); chips(r1, f.page, 'page');
+    const r2 = el('div', 'row'); r2.append(el('span', 'k', 'Tickets')); chips(r2, f.tickets, 'ticket');
+    const r3 = el('div', 'row'); r3.append(el('span', 'k', 'Type'));
+    r3.append(el('span', 'tag kind', f.kind === 'timeouts' ? 'slow → 504 timeouts' : 'fast → 500 errors'));
+    f.tags.forEach((t) => r3.append(el('span', 'tag', t)));
+    body.append(head, what, r1, r2, r3);
+
+    const foot = el('div', 'foot');
+    const sel = el('select'); sel.setAttribute('aria-label', 'How long');
+    DURATIONS.forEach(([s, l]) => { const o = el('option', null, l); o.value = s; if (s === 600) o.selected = true; sel.append(o); });
+    const count = el('span', 'count');
+    const btn = el('button', 'act start', 'Start'); btn.type = 'button';
+    btn.onclick = () => toggle(f, sel, btn);
+    foot.append(sel, count, btn);
+
+    const progress = el('div', 'progress'); progress.style.width = '0';
+    card.append(body, foot, progress);
+    card._ui = { badge, sel, count, btn, progress };
+    grid.append(card);
+  }
+}
+
+async function toggle(f, sel, btn) {
+  const s = state[f.name];
+  btn.disabled = true;
+  try {
+    if (s && s.active) {
+      await api(`/faults/${f.name}/stop`, { method: 'POST' });
+      toast(`${f.title} stopped. Alerts clear in about a minute.`);
+    } else {
+      const label = sel.options[sel.selectedIndex].textContent;
+      if (!(await confirmStart(f, label))) return;
+      const duration = Number(sel.value);
+      await api(`/faults/${f.name}/start`, { method: 'POST', body: JSON.stringify({ duration_s: duration }) });
+      state[f.name] = { ...(state[f.name] || {}), total: duration };
+      localStorage.setItem('total:' + f.name, String(duration));
+      toast(`${f.title} started. Expect the page in about 45 s.`);
+    }
+    await refresh();
+  } catch (e) {
+    if (e.message !== 'unauthorised') toast('Failed: ' + e.message);
+  } finally { btn.disabled = false; }
+}
+
+function fmt(sec) { const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, '0')}`; }
+
+function render() {
+  const now = Date.now();
+  for (const f of FAULTS) {
+    const card = $('card-' + f.name); const ui = card._ui; const s = state[f.name] || {};
+    const left = s.active && s.ends_at ? Math.max(0, Math.round((Date.parse(s.ends_at) - now) / 1000)) : 0;
+    const live = s.active && left > 0;
+    card.classList.toggle('live', live);
+    ui.badge.textContent = live ? '● LIVE' : 'OFF';
+    ui.sel.hidden = live;
+    ui.btn.textContent = live ? 'Stop' : 'Start';
+    ui.btn.className = 'act ' + (live ? 'stop' : 'start');
+    ui.count.innerHTML = '';
+    if (live) { ui.count.append('Ends in '); ui.count.append(el('b', null, fmt(left))); }
+    const total = s.total || Number(localStorage.getItem('total:' + f.name)) || left;
+    ui.progress.style.width = live && total ? `${Math.min(100, (left / total) * 100)}%` : '0';
+  }
+}
+
+function when(iso) {
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+async function loadDeploys() {
+  const list = await api('/deploys');
+  const recent = list.slice(-6).reverse();
+  const tbody = $('deploys'); tbody.innerHTML = '';
+  for (const d of recent) {
+    const tr = el('tr', lastDeployIds && !lastDeployIds.has(d.id) ? 'new' : '');
+    tr.append(el('td', 'muted', when(d.at)), el('td', null, d.service));
+    const v = el('td'); v.append(el('code', null, d.version)); if (d.rollback_of) v.append(el('span', 'muted', ' (rollback)'));
+    tr.append(v, el('td', null, d.author), el('td', null, d.summary));
+    tbody.append(tr);
+  }
+  lastDeployIds = new Set(list.map((d) => d.id));
+}
+
+async function refresh() {
+  if (!token) { askToken(); return; }
+  try {
+    const list = await api('/faults');
+    for (const f of list) state[f.name] = { ...(state[f.name] || {}), active: f.active, ends_at: f.ends_at };
+    const n = list.filter((f) => f.active).length;
+    setStatus(true, n ? `${n} fault${n > 1 ? 's' : ''} live` : 'Connected · shop healthy');
+    render();
+    await loadDeploys();
+  } catch (e) {
+    if (e.message !== 'unauthorised') setStatus(false, 'Admin API unreachable');
+  }
+}
+
+buildCards();
+render();
+refresh();
+setInterval(refresh, 4000);
+setInterval(render, 1000);
+</script>
+</body>
+</html>

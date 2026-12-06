@@ -37,7 +37,19 @@ docker compose logs -f checkout-api
 | `db-pool-exhausted` | a runaway "support export" query holds all of checkout's database connections; orders wait, then 504. On stop the query is cancelled | `CheckoutTimeoutsHigh` | `DbPoolSaturated` |
 | `novel-disk-full` | orders-db's disk fills in ~20 s; every write fails (500). Nothing in the corpus covers it, on purpose | `CheckoutErrorsHigh` | `DiskSpaceLow` |
 
-Each fault pages exactly once. Start and stop them with the admin API:
+Each fault pages exactly once.
+
+**Control panel.** The admin service serves a page at `/panel`: one card per fault (what
+breaks, what it pages, a duration, Start/Stop, a countdown while live) and the recent deploys.
+It asks once for `WORLD_TOKEN` and keeps it in the browser. Port 8081 is bound to localhost on
+the VM, so open it through an SSH tunnel:
+
+```sh
+gcloud compute ssh tinkercart-world --zone asia-south1-a -- -N -L 8081:localhost:8081
+# then browse http://localhost:8081/panel
+```
+
+Or use the admin API directly:
 
 ```sh
 TOKEN=$(grep ^WORLD_TOKEN= .env | cut -d= -f2)
