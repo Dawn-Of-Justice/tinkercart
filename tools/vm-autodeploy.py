@@ -1,51 +1,64 @@
 #!/usr/bin/env python3
-"""World VM deployer: tinkercart main is what runs.
+"""World VM deployer: tinkercart main is what runs, and every fault run starts from its bug.
 
-Run every 20 s by the systemd timer from tools/vm-autodeploy-install.sh, in the checkout that
-docker compose runs from. Each run:
+A systemd service (tools/vm-autodeploy-install.sh) in the checkout that docker compose runs from.
+It waits on the Redis list demo:restore for up to 20 s, then:
 
-1. Reverts fixes queued by the fault-agent (Redis list demo:reverts). When a fix PR ends a fault,
-   its commits under shop/ are reverted on main, so the next run of that fault breaks again.
-   Needs TINKERCART_GITHUB_TOKEN in .env (fine-grained, Contents: read and write, this
-   repository only); without it the request waits in demo:reverts-blocked and the panel says so.
-2. Deploys main if it moved: git reset to origin/main, docker compose up -d --build, one deploy
-   record per shop service whose code changed (POST /deploys on the admin API), and Redis
-   deploy:commit / deploy:subject for the fault-agent.
+- Restore (when admin.js pushed a fault name on Start because tools' repro check found its bug
+  fixed in the deployed code): find the commit that fixed it, by running control/src/repro.mjs on
+  each shop commit since the last commit known to have the bug (bug:baseline:<fault>, else the
+  tag fault-baseline). Revert just that commit (or, if the revert does not apply, put the files
+  it changed back as they were before it), check the bug is back, rebuild and restart only the
+  shop services it touches, then push the revert to main. Typically 15-30 s after Start.
+- Deploy (every 20 s): if origin/main moved, reset to it, docker compose up -d --build, and record
+  a deploy per shop service whose code changed (POST /deploys) and deploy:commit for the agent.
 
-Standard library only. Never prints the token.
+Pushing needs TINKERCART_GITHUB_TOKEN in .env (fine-grained, this repository, Contents: read
+and write). Standard library only. Never prints the token.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
+import traceback
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "Dawn-Of-Justice/tinkercart"
 STATE = os.path.join(ROOT, ".git", "tinkercart-deployed")
+REDIS_CONTAINER = "world-order-queue-1"
+CONTROL_IMAGE = "tinkercart-control:latest"
 BOT = ["-c", "user.name=tinkercart-bot", "-c", "user.email=tinkercart-bot@users.noreply.github.com"]
 
-# Which shop service a changed file belongs to; shared files deploy all three.
 SERVICE_FILES = {
     "checkout-api": ["shop/src/checkout-api.js", "shop/src/pricing-rules.js", "shop/src/pricing-rules.json",
                      "shop/src/exports.js", "shop/src/release-config.js"],
-    "order-workers": ["shop/src/order-workers.js"],
+    "order-workers": ["shop/src/order-workers.js", "shop/src/payment-retry.js"],
     "payments-gateway": ["shop/src/payments-gateway.js"],
 }
 SHARED = ["shop/src/common.js", "shop/package.json", "shop/package-lock.json", "shop/Dockerfile"]
+# If no single fixing commit is found: the files that hold each bug.
+BUG_FILES = {
+    "bad-deploy": ["shop/src/pricing-rules.js"],
+    "db-pool-exhausted": ["shop/src/exports.js"],
+    "workers-stall": ["shop/src/payment-retry.js"],
+}
 
 
 def log(msg):
     print(msg, flush=True)
 
 
-def run(args, check=True, secret=None):
-    p = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+def run(args, check=True, secret=None, timeout=600):
+    p = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
     if check and p.returncode != 0:
         err = (p.stderr or p.stdout).strip()
         if secret:
             err = err.replace(secret, "***")
-        raise RuntimeError(f"{' '.join(a if a != secret else '***' for a in args[:4])}: {err[-400:]}")
+        raise RuntimeError(f"{' '.join(a for a in args[:3])}: {err[-400:]}")
     return p.stdout.strip()
 
 
@@ -53,8 +66,8 @@ def git(*args, **kw):
     return run(["git", *args], **kw)
 
 
-def redis(*args):
-    return run(["docker", "compose", "exec", "-T", "order-queue", "redis-cli", *args])
+def redis(*args, timeout=60):
+    return run(["docker", "exec", REDIS_CONTAINER, "redis-cli", *args], timeout=timeout)
 
 
 def env():
@@ -67,63 +80,145 @@ def env():
     return out
 
 
-def record_deploy(token, service, author, summary, commit):
-    req = urllib.request.Request(
-        "http://127.0.0.1:8081/deploys", method="POST",
-        data=json.dumps({"service": service, "author": author, "summary": summary, "commit": commit}).encode(),
-        headers={"Content-Type": "application/json", "X-World-Token": token})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        rec = json.load(r)
-    log(f"recorded {rec['id']}: {summary}")
-
-
-# ---- 1. revert fixes after a resolved fault ----
-def revert(req, token):
-    fault, start, end = req["fault"], req["from"], req["to"]
-    last = f"fault:last:{fault}"
-    git("fetch", "-q", "origin", "main")
-    commits = git("rev-list", "--no-merges", f"{start}..{end}", "--", "shop/").split()
-    if not commits:
-        redis("HSET", last, "restore", "nothing-to-revert")
-        log(f"{fault}: no shop/ commits between {start[:7]} and {end[:7]}")
-        return
-    git("checkout", "-q", "-B", "main", "origin/main")
-    try:
-        for c in commits:  # newest first
-            git("revert", "--no-commit", c)
-        subjects = [git("log", "-1", "--format=%s", c) for c in commits]
-        # A plain git-style revert: it shows up in the deploy history like any other change.
-        msg = ("Revert " + ", ".join(f'"{s}"' for s in subjects) + "\n\n"
-               + "\n".join(f"This reverts commit {c}." for c in commits)
-               + f"\n\n(tinkercart-bot: resets the code after the {fault} fault was resolved,"
-               f" so the next {fault} run starts from the same code.)")
-        git(*BOT, "commit", "-q", "-m", msg)
-        url = f"https://x-access-token:{token}@github.com/{REPO}.git"
-        run(["git", "push", "-q", url, "HEAD:main"], secret=token)
-    except Exception as e:
-        run(["git", "revert", "--abort"], check=False)
-        git("reset", "-q", "--hard", "origin/main")
-        req["attempts"] = req.get("attempts", 0) + 1
-        if req["attempts"] < 3:
-            redis("RPUSH", "demo:reverts", json.dumps(req))
-        else:
-            redis("HSET", last, "restore", "failed")
-        log(f"{fault}: revert failed (attempt {req['attempts']}): {e}")
-        return
-    sha = git("rev-parse", "HEAD")
-    redis("HSET", last, "restore", "done", "restore_commit", sha)
-    log(f"{fault}: reverted {len(commits)} commit(s) as {sha[:7]}")
-
-
-# ---- 2. deploy main ----
 def services_changed(files):
     if any(f in SHARED for f in files):
         return list(SERVICE_FILES)
     return [s for s, paths in SERVICE_FILES.items() if any(f in paths for f in files)]
 
 
-def deploy(world_token):
+def record_deploy(world_token, service, author, summary, commit):
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8081/deploys", method="POST",
+            data=json.dumps({"service": service, "author": author, "summary": summary, "commit": commit}).encode(),
+            headers={"Content-Type": "application/json", "X-World-Token": world_token})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            log(f"recorded {json.load(r)['id']}: {summary}")
+    except Exception as e:
+        log(f"could not record the {service} deploy: {e}")
+
+
+def push(token):
+    """Push local main; on a race with a merge, rebase onto it once. True when origin has it."""
+    url = f"https://x-access-token:{token}@github.com/{REPO}.git"
+    for attempt in range(2):
+        p = subprocess.run(["git", "push", "-q", url, "HEAD:main"], cwd=ROOT, capture_output=True, text=True)
+        if p.returncode == 0:
+            git("fetch", "-q", "origin", "main")
+            return True
+        log(f"push rejected ({(p.stderr or '').replace(token, '***').strip()[-160:]})")
+        if attempt == 0:
+            git("fetch", "-q", "origin", "main")
+            git(*BOT, "rebase", "-q", "origin/main", check=False)
+    return False
+
+
+# ---- the repro check ----
+def bug_present(fault, src_dir):
+    """True / False / None, from control/src/repro.mjs in the control image."""
+    p = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{src_dir}:/shop-src:ro",
+                        CONTROL_IMAGE, "node", "src/repro.mjs", fault, "/shop-src"],
+                       capture_output=True, text=True, timeout=60)
+    return {0: True, 1: False}.get(p.returncode)
+
+
+def bug_present_at(fault, commit):
+    tmp = tempfile.mkdtemp(prefix="tc-repro-")
+    try:
+        archive = subprocess.run(["git", "archive", commit, "shop/src"], cwd=ROOT, capture_output=True, timeout=60)
+        if archive.returncode != 0:
+            return None
+        subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout, check=True)
+        return bug_present(fault, os.path.join(tmp, "shop", "src"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def find_fix(fault, head):
+    """The commit that removed the bug, and the last commit known to have it."""
+    base = redis("GET", f"bug:baseline:{fault}")
+    if not base or subprocess.run(["git", "merge-base", "--is-ancestor", base, head], cwd=ROOT).returncode != 0:
+        base = git("rev-parse", "-q", "--verify", "fault-baseline^{commit}", check=False)
+    if base:
+        for c in git("rev-list", "--reverse", "--no-merges", f"{base}..{head}", "--", "shop/").split():
+            if bug_present_at(fault, c) is False:
+                return c, base
+        return None, base
+    # No baseline: walk back over recent shop commits for the change that removed it.
+    for c in git("rev-list", "--no-merges", "-n", "30", head, "--", "shop/").split():
+        if bug_present_at(fault, c) is False and bug_present_at(fault, f"{c}^") is True:
+            return c, None
+    return None, None
+
+
+# ---- restore a fault's bug on Start ----
+def restore(fault, token, world_token):
+    t0 = time.time()
+    key = f"fault:restoring:{fault}"
+    if not token:
+        redis("HSET", key, "status", "needs-token")
+        log(f"{fault}: cannot restore the bug: TINKERCART_GITHUB_TOKEN is not set in .env")
+        return
     git("fetch", "-q", "origin", "main")
+    head = git("rev-parse", "origin/main")
+    git("checkout", "-q", "-B", "main", head)
+    git("reset", "-q", "--hard", head)
+    if bug_present(fault, os.path.join(ROOT, "shop", "src")):
+        log(f"{fault}: the bug is already in main")
+    else:
+        fixer, base = find_fix(fault, head)
+        subjects = []
+        if fixer:
+            subject = git("log", "-1", "--format=%s", fixer)
+            subjects.append(subject)
+            ok = subprocess.run(["git", *BOT, "revert", "--no-edit", fixer], cwd=ROOT, capture_output=True).returncode == 0
+            if not ok:
+                git("revert", "--abort", check=False)
+                git("reset", "-q", "--hard", head)
+                files = git("diff", "--name-only", f"{fixer}^", fixer, "--", "shop/").split()
+                git("checkout", f"{fixer}^", "--", *files)
+                git(*BOT, "commit", "-q", "-m", f'Revert "{subject}"\n\nThis reverts commit {fixer}.')
+        elif base:
+            git("checkout", base, "--", *BUG_FILES[fault])
+            git(*BOT, "commit", "-q", "-m", f"Restore {', '.join(BUG_FILES[fault])} as of {base[:7]}")
+        if not bug_present(fault, os.path.join(ROOT, "shop", "src")):
+            git("reset", "-q", "--hard", head)
+            redis("HSET", key, "status", "failed")
+            log(f"{fault}: could not restore the bug (fix {fixer[:7] if fixer else 'not found'})")
+            return
+        msg = git("log", "-1", "--format=%B")
+        if "tinkercart-bot" not in msg:
+            git(*BOT, "commit", "-q", "--amend", "-m",
+                msg.strip() + f"\n\n(tinkercart-bot: puts the {fault} bug back for a new run of that fault.)")
+        new = git("rev-parse", "HEAD")
+        files = git("diff", "--name-only", head, new).split()
+        services = services_changed(files)
+        # The fault-agent must not take this deploy for a fix.
+        redis("HSET", f"fault:run:{fault}", "commit", new)
+        run(["docker", "compose", "build", "-q", "checkout-api"])   # builds the one shop image
+        if services:
+            run(["docker", "compose", "up", "-d", "--no-deps", *services])
+        with open(STATE, "w") as f:
+            f.write(new)
+        subject = git("log", "-1", "--format=%s", new)
+        redis("SET", "deploy:subject", subject)
+        redis("SET", "deploy:commit", new)
+        log(f"{fault}: bug restored and deployed as {new[:7]} in {time.time() - t0:.0f}s ({' '.join(services)})")
+        for s in services:
+            record_deploy(world_token, s, "tinkercart-bot", subject, new)
+        if not push(token):
+            log(f"{fault}: the restore is deployed but not on GitHub yet; retrying on the next round")
+    redis("SET", f"bug:baseline:{fault}", git("rev-parse", "HEAD"))
+    redis("DEL", key)
+
+
+# ---- deploy main ----
+def deploy(token, world_token):
+    git("fetch", "-q", "origin", "main")
+    # A restore that could not be pushed yet: push it first, never deploy over it.
+    if git("rev-list", "--count", "origin/main..HEAD") != "0":
+        if not (token and push(token)):
+            return
     new = git("rev-parse", "origin/main")
     old = open(STATE).read().strip() if os.path.exists(STATE) else ""
     if new != old:
@@ -134,46 +229,34 @@ def deploy(world_token):
         git("reset", "-q", "--hard", new)
         log(f"deploying {new[:7]} ({len(files)} files changed)")
         out = run(["docker", "compose", "up", "-d", "--build", "--remove-orphans"])
-        log("\n".join(out.splitlines()[-5:]))
+        log("\n".join(out.splitlines()[-3:]))
         rng = f"{old}..{new}" if known else new
         shop = git("log", "-1", "--format=%H%x09%an%x09%s", rng, "--", "shop/") if known else ""
         newest = git("log", "-1", "--format=%H%x09%an%x09%s", new)
         sha, author, subject = (shop or newest).split("\t", 2)
-        for service in services_changed(files):
-            try:
-                record_deploy(world_token, service, author, subject, sha)
-            except Exception as e:
-                log(f"could not record the {service} deploy: {e}")
         with open(STATE, "w") as f:
             f.write(new)
         redis("SET", "deploy:subject", subject)
+        for service in services_changed(files):
+            record_deploy(world_token, service, author, subject, sha)
     if redis("GET", "deploy:commit") != new:
         redis("SET", "deploy:commit", new)
 
 
 def main():
-    e = env()
-    token = e.get("TINKERCART_GITHUB_TOKEN", "")
-    if token:
-        while redis("RPOPLPUSH", "demo:reverts-blocked", "demo:reverts"):
-            pass
+    log("autodeploy started")
     while True:
-        raw = redis("LPOP", "demo:reverts")
-        if not raw:
-            break
-        req = json.loads(raw)
-        if not token:
-            redis("RPUSH", "demo:reverts-blocked", raw)
-            redis("HSET", f"fault:last:{req['fault']}", "restore", "needs-token")
-            log(f"{req['fault']}: fix not reverted: TINKERCART_GITHUB_TOKEN is not set in .env")
-            break
-        revert(req, token)
-    deploy(e.get("WORLD_TOKEN", ""))
+        try:
+            e = env()
+            token, world_token = e.get("TINKERCART_GITHUB_TOKEN", ""), e.get("WORLD_TOKEN", "")
+            got = redis("BLPOP", "demo:restore", "20", timeout=40).split("\n")
+            if len(got) == 2 and got[1]:
+                restore(got[1].strip(), token, world_token)
+            deploy(token, world_token)
+        except Exception:
+            log("autodeploy: " + traceback.format_exc(limit=2).replace("\n", " | ")[-600:])
+            time.sleep(10)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as e:
-        log(f"autodeploy: {e}")
-        sys.exit(1)
+    sys.exit(main())

@@ -23,6 +23,9 @@ services:
     environment:
       REDIS_URL: redis://order-queue:6379
       WORLD_TOKEN: ${WORLD_TOKEN:?set WORLD_TOKEN in .env}
+      DEPLOYED_SHOP_SRC: /deployed/shop/src
+    volumes:
+      - ./shop/src:/deployed/shop/src:ro   # the deployed shop code, for repro.mjs on Start
     ports:
       - "127.0.0.1:8081:8081"   # admin API, needs X-World-Token
       - "127.0.0.1:8082:8082"   # public fault panel, no token

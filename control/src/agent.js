@@ -15,9 +15,8 @@
 //
 // Fix-aware: the first three are bugs in shop/. If new code is deployed while one runs (a merge
 // to main, tools/vm-autodeploy.py) and the shop then stays healthy for HEALTHY_FOR_S, the fix
-// worked: the fault ends as "resolved" (fault:last:<name>), and the fix's commits are queued in
-// demo:reverts so the deployer reverts them and the next run breaks again. The causes stop when
-// the fault ends, so the restored bug lies dormant until then.
+// worked: the fault ends as "resolved" (fault:last:<name>). The fix stays on main; the next Start
+// of that fault puts the bug back first (admin.js, tools/vm-autodeploy.py).
 // No ports: it needs the Docker socket, so nothing can reach it from outside.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -25,7 +24,7 @@ import path from 'node:path';
 import Redis from 'ioredis';
 import pg from 'pg';
 import { REDIS_URL, DATABASE_URL, log, sleep } from './common.js';
-import { FAULTS, FIXABLE, faultKey, lastKey, runKey, DEPLOY_COMMIT, DEPLOY_SUBJECT, REVERTS } from './faults.js';
+import { FAULTS, FIXABLE, faultKey, lastKey, runKey, DEPLOY_COMMIT, DEPLOY_SUBJECT } from './faults.js';
 import { currentVersion } from './deploys.js';
 
 const CHECKOUT_URL = process.env.CHECKOUT_URL || 'http://checkout-api:8080';
@@ -96,10 +95,9 @@ async function checkFixed(fault) {
   delete healthySince[fault];
   const subject = (await redis.get(DEPLOY_SUBJECT)) || '';
   resolved.add(fault);
-  await redis.hset(lastKey(fault), { outcome: 'resolved', at: new Date().toISOString(), commit: deployed, subject, restore: 'pending' });
-  await redis.rpush(REVERTS, JSON.stringify({ fault, from: run.commit, to: deployed }));
+  await redis.hset(lastKey(fault), { outcome: 'resolved', at: new Date().toISOString(), commit: deployed, subject });
   await redis.del(faultKey(fault));
-  log(`${fault}: resolved by deploy ${deployed.slice(0, 7)} "${subject}" (healthy for ${HEALTHY_FOR_S}s); fix queued for revert`);
+  log(`${fault}: resolved by deploy ${deployed.slice(0, 7)} "${subject}" (healthy for ${HEALTHY_FOR_S}s)`);
 }
 
 // ---- db-pool-exhausted: the support dashboard's export ----

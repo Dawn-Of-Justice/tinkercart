@@ -11,16 +11,30 @@
 // A second listener on PUBLIC_PORT (8082) serves the panel and the fault routes WITHOUT a token,
 // for the public prototype link. One guardrail: one fault at a time. It has no /owners.
 import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
 import express from 'express';
 import Redis from 'ioredis';
 import { REDIS_URL, log } from './common.js';
-import { FAULTS, IMPLEMENTED, FIXABLE, faultKey, lastKey } from './faults.js';
+import {
+  FAULTS, IMPLEMENTED, FIXABLE, faultKey, lastKey, RESTORES, restoringKey, baselineKey, DEPLOY_COMMIT,
+} from './faults.js';
 import { allDeploys, recordBadDeploy, recordDeploy, recordRollback } from './deploys.js';
 
 const PORT = 8081;
 const PUBLIC_PORT = Number(process.env.PUBLIC_PORT || 8082);
 
 const TOKEN = process.env.WORLD_TOKEN;
+const DEPLOYED_SRC = process.env.DEPLOYED_SHOP_SRC || '/deployed/shop/src';
+
+// Is the fault's bug still in the deployed shop code? true, false, or null (cannot tell).
+function bugPresent(name) {
+  return new Promise((resolve) => {
+    execFile('node', [fileURLToPath(new URL('./repro.mjs', import.meta.url)), name, DEPLOYED_SRC], { timeout: 6000 }, (err) => {
+      const code = err ? err.code : 0;
+      resolve(code === 0 ? true : code === 1 ? false : null);
+    });
+  });
+}
 const MAX_DURATION_S = 3600;
 const redis = new Redis(REDIS_URL);
 
@@ -76,10 +90,11 @@ routes.get('/deploys', async (req, res) => {
 // A fault runs until someone stops it, like a real incident. Only a start that asked for
 // duration_s has an end time (TTL); ttl -1 means "on, no end".
 routes.get('/faults', async (_req, res) => {
-  const [values, ttls, lasts] = await Promise.all([
+  const [values, ttls, lasts, restoring] = await Promise.all([
     redis.mget(FAULTS.map(faultKey)),
     Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f)))),
     Promise.all(FAULTS.map((f) => redis.hgetall(lastKey(f)))),
+    Promise.all(FAULTS.map((f) => redis.hgetall(restoringKey(f)))),
   ]);
   res.json(FAULTS.map((name, i) => {
     let startedAt = null;
@@ -91,8 +106,10 @@ routes.get('/faults', async (_req, res) => {
       fixable: FIXABLE.has(name),
       started_at: startedAt,
       ends_at: ttls[i] > 0 ? new Date(Date.now() + ttls[i] * 1000).toISOString() : null,
-      // How the last run ended: {outcome: stopped|resolved, at, commit, subject, restore}
+      // How the last run ended: {outcome: stopped|resolved, at, commit, subject}
       last: Object.keys(lasts[i]).length ? lasts[i] : null,
+      // The bug had been fixed on main: the deployer is putting it back ({status, at, commit}).
+      restoring: Object.keys(restoring[i]).length ? restoring[i] : null,
     };
   }));
 });
@@ -124,6 +141,17 @@ routes.post('/faults/:name/start', async (req, res) => {
   if (duration) await redis.set(faultKey(name), value, 'EX', duration);
   else await redis.set(faultKey(name), value);
   if (!wasActive) await redis.del(lastKey(name));
+  if (!wasActive && FIXABLE.has(name)) {
+    const present = await bugPresent(name);
+    if (present === false) {
+      await redis.hset(restoringKey(name), { status: 'restoring', at: new Date().toISOString() });
+      await redis.rpush(RESTORES, name);
+      log(`fault ${name}: its bug was fixed on main; asked the deployer to restore it`);
+    } else if (present === true) {
+      const deployed = await redis.get(DEPLOY_COMMIT);
+      if (deployed) await redis.set(baselineKey(name), deployed);
+    }
+  }
   log(`fault ${name} started${duration ? ` for ${duration}s` : ', runs until stopped'}`);
   if (name === 'bad-deploy' && !wasActive) {
     const dep = await recordBadDeploy(redis);
@@ -137,6 +165,7 @@ routes.post('/faults/:name/stop', async (req, res) => {
   if (!name) return;
   const wasActive = (await redis.del(faultKey(name))) === 1;
   log(`fault ${name} stopped`);
+  await redis.del(restoringKey(name));
   if (wasActive) await redis.hset(lastKey(name), { outcome: 'stopped', at: new Date().toISOString() });
   if (name === 'bad-deploy' && wasActive) {
     const dep = await recordRollback(redis);

@@ -10,13 +10,16 @@ export const IMPLEMENTED = new Set(FAULTS);
 export const faultKey = (name) => `fault:${name}`;
 
 // Faults whose root cause is a bug in shop/: they also end by themselves when a fix is deployed
-// (agent.js), and the fix is then reverted so the next run breaks again (tools/vm-autodeploy.py).
+// (agent.js). On Start, if the bug is no longer in the deployed code (repro.mjs), the deployer
+// reverts the commit that fixed it (tools/vm-autodeploy.py), so every run breaks the same way.
 export const FIXABLE = new Set(['bad-deploy', 'db-pool-exhausted', 'workers-stall']);
 export const lastKey = (name) => `fault:last:${name}`;   // hash: how the last run ended
 export const runKey = (name) => `fault:run:${name}`;     // hash: the deployed commit when it started
 export const DEPLOY_COMMIT = 'deploy:commit';           // set by the deployer after each deploy
 export const DEPLOY_SUBJECT = 'deploy:subject';
-export const REVERTS = 'demo:reverts';                  // fix ranges for the deployer to revert
+export const RESTORES = 'demo:restore';                 // faults whose bug the deployer must restore
+export const restoringKey = (name) => `fault:restoring:${name}`; // hash: a restore in progress
+export const baselineKey = (name) => `bug:baseline:${name}`;     // a deployed commit with the bug
 
 // Polls Redis once a second and answers isActive(name) from memory, so hot paths never wait.
 export function watchFaults(redis) {

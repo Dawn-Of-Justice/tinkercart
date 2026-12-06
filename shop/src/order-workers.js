@@ -10,6 +10,7 @@ import {
   QUEUE, DONE_CHANNEL, REDIS_URL, DATABASE_URL, LATENCY_BUCKETS,
   client, createLogger, sleep, metricsRoute, registerDbPoolMetrics,
 } from './common.js';
+import { chargeWithRetry } from './payment-retry.js';
 
 const METRICS_PORT = 9101;
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || 4);
@@ -77,16 +78,8 @@ async function callGateway(job) {
   return { ...result, seconds };
 }
 
-async function charge(job, worker) {
-  let result = await callGateway(job);
-  if (!result.ok && result.retryAfter > 0) {
-    log.warn('payment provider unavailable, retrying after Retry-After', {
-      order: job.orderId, worker, retry_after_s: result.retryAfter, error: result.error,
-    });
-    await sleep(result.retryAfter * 1000);
-    result = await callGateway(job);
-  }
-  return result;
+function charge(job, worker) {
+  return chargeWithRetry(callGateway, job, { sleep, log, worker });
 }
 
 async function handle(job, worker) {
