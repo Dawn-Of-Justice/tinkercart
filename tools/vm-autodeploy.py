@@ -238,6 +238,11 @@ def deploy(token, world_token):
         log(f"deploying {new[:7]} ({len(files)} files changed)")
         out = compose_up("--build", "--remove-orphans")
         log("\n".join(out.splitlines()[-3:]))
+        # Their config is mounted, not built in: a changed file needs a restart to be read.
+        for svc in ("grafana", "prometheus"):
+            if any(f.startswith(f"{svc}/") for f in files):
+                run(["docker", "compose", "restart", svc])
+                log(f"restarted {svc} (its config changed)")
         rng = f"{old}..{new}" if known else new
         shop = git("log", "-1", "--format=%H%x09%an%x09%s", rng, "--", "shop/") if known else ""
         newest = git("log", "-1", "--format=%H%x09%an%x09%s", new)
