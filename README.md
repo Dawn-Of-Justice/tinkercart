@@ -41,10 +41,10 @@ curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/s
 
 | Rule | Service | Severity | Goes to | Fires when |
 |---|---|---|---|---|
-| `CheckoutTimeoutsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | checkout p95 > 2 s for 3 min |
-| `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed for 2 min while the queue is not empty |
-| `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 3 min |
-| `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 3 min |
+| `CheckoutTimeoutsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | checkout p95 > 2 s for 10 s |
+| `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed in 30 s while the queue is not empty, for 10 s |
+| `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 10 s |
+| `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 10 s |
 
 One `workers-stall` gives one page and two tickets. The Discord webhook URL goes in `.env`
 as `DISCORD_ALERTS_WEBHOOK_URL` (a secret; until it is set, ticket deliveries fail harmlessly).
@@ -55,7 +55,8 @@ Provisioned from `grafana/provisioning/alerting/`: the rule, the `earshot` webho
 point (HMAC-SHA256 over `timestamp:body`, headers `X-Grafana-Alerting-Signature` and
 `X-Grafana-Alerting-Timestamp`) and the policy (`severity=page` to Nova and a copy to
 `#alerts`, grouped by `alertname, service`). Nova briefs only from its webhook, so there is
-still one briefing per fault. `workers-stall` fires it about 3.5 minutes after the fault starts;
+still one briefing per fault. `workers-stall` fires it about 40-50 s after the fault starts (the
+waits are short on purpose, for demo pacing; real teams often hold 2-5 min to avoid false pages);
 the resolved message follows about 1.5 minutes after `stop`.
 
 To test without Nova, run the request catcher on Nova's port (only where Nova is not the

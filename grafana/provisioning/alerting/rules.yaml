@@ -34,7 +34,10 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [2] }
-        for: 3m
+        # Short on purpose (demo pacing): the page reaches Nova about 40-50 s after a fault
+        # starts. p95 needs ~20 s to cross 2 s (the first timeouts land at 10 s), then 10 s
+        # held, then up to 10 s to the next evaluation and 10 s of group_wait.
+        for: 10s
         noDataState: OK
         execErrState: Error
         isPaused: false
@@ -42,14 +45,14 @@ groups:
           service: checkout-api
           severity: page
         annotations:
-          summary: Checkout p95 latency above 2s for 3m
+          summary: Checkout p95 latency above 2s
           description: 95th percentile of http_request_duration_seconds on checkout-api POST /orders is above 2 seconds. Customers are waiting on payment confirmation; at 10 seconds checkout gives up with a 504.
           runbook_id: rb-checkout-timeouts
           __dashboardUid__: shop-overview
           __panelId__: "2"
 
   # Tickets: they do not wake anyone. Grafana posts them in Discord #alerts, so one fault
-  # gives a pile of raw red notifications next to Earshot's single briefing.
+  # gives a pile of raw red notifications next to Nova's single briefing.
   - orgId: 1
     name: shop-tickets
     folder: TinkerCart
@@ -64,8 +67,8 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              # 1 when workers finished (almost) nothing in the last minute while jobs wait.
-              expr: (sum(rate(worker_jobs_processed_total{service="order-workers"}[1m])) < bool 0.01) * (sum(queue_depth{service="order-queue"}) > bool 0)
+              # 1 when workers finished nothing in the last 30 s while jobs wait.
+              expr: (sum(rate(worker_jobs_processed_total{service="order-workers"}[30s])) < bool 0.01) * (sum(queue_depth{service="order-queue"}) > bool 0)
               instant: true
               range: false
           - refId: B
@@ -79,7 +82,7 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0.5] }
-        for: 2m
+        for: 10s
         noDataState: OK
         execErrState: Error
         isPaused: false
@@ -87,7 +90,7 @@ groups:
           service: order-workers
           severity: ticket
         annotations:
-          summary: Order workers processed 0 jobs for 2m while jobs are waiting
+          summary: Order workers processed 0 jobs for 30s while jobs are waiting
           description: rate(worker_jobs_processed_total) on order-workers is zero while queue_depth is above zero. Workers may be up but hung.
           runbook_id: rb-checkout-timeouts
           __dashboardUid__: shop-overview
@@ -116,7 +119,7 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [500] }
-        for: 3m
+        for: 10s
         noDataState: OK
         execErrState: Error
         isPaused: false
@@ -124,7 +127,7 @@ groups:
           service: order-queue
           severity: ticket
         annotations:
-          summary: Order queue above 500 jobs for 3m
+          summary: Order queue above 500 jobs
           description: queue_depth on order-queue is above 500. Jobs are arriving faster than workers finish them.
           runbook_id: rb-checkout-timeouts
           __dashboardUid__: shop-overview
@@ -153,7 +156,7 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [3] }
-        for: 3m
+        for: 10s
         noDataState: OK
         execErrState: Error
         isPaused: false
@@ -161,7 +164,7 @@ groups:
           service: payments-gateway
           severity: ticket
         annotations:
-          summary: Payments p95 latency above 3s for 3m
+          summary: Payments p95 latency above 3s
           description: 95th percentile of payments_request_duration_seconds (workers calling the payment provider) is above 3 seconds.
           runbook_id: rb-checkout-timeouts
           __dashboardUid__: shop-overview

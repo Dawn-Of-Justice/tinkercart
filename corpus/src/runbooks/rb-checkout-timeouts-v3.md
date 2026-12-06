@@ -13,7 +13,7 @@ url: https://wiki.tinkercart.example/runbooks/rb-checkout-timeouts?v=3
 
 # Runbook: checkout timeouts (v3)
 
-**Alert:** `CheckoutTimeoutsHigh` (checkout p95 latency above 2 s for 3 min). Severity: page.
+**Alert:** `CheckoutTimeoutsHigh` (checkout p95 latency above 2 s for 10 s). Severity: page.
 **Dashboard:** TinkerCart — shop overview.
 
 ## What this alert means
