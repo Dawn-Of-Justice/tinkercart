@@ -7,7 +7,7 @@ export async function chargeWithRetry(callGateway, job, { sleep, log, worker }) 
     log.warn('payment provider unavailable, retrying after Retry-After', {
       order: job.orderId, worker, retry_after_s: result.retryAfter, error: result.error,
     });
-    await sleep(Math.min(result.retryAfter, 30) * 1000); // cap: never hold a job for an hour
+    await sleep(result.retryAfter * 1000);
     result = await callGateway(job);
   }
   return result;
