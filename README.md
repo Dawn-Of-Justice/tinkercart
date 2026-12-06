@@ -70,8 +70,9 @@ Each fault pages exactly once. Like a real incident, a fault keeps going until s
 
 **Fix-aware.** `bad-deploy`, `db-pool-exhausted` and `workers-stall` are bugs in `shop/`, so
 they can also end the way a real incident does: someone merges a fix to `main`, the VM deploys it
-(below), and once the shop has been healthy for 60 s (no 5xx, checkout p95 under 2 s, plus a
-free pool or a moving queue) the fault ends as **resolved**. The panel shows the commit that fixed
+(below), and once customers have been fine for 60 s (checkout p95 under 2 s, under 2% of orders
+failing; for db-pool also the pool under 90% averaged over a minute, for workers-stall jobs
+moving and a short queue) the fault ends as **resolved**. Meanwhile the card counts it up. The panel shows the commit that fixed
 it. The fix stays on `main`. **Every Start puts the bug back first if it is gone**, however and
 whenever it was fixed: the admin runs a quick repro check (`control/src/repro.mjs`) on the
 deployed code; if the bug is fixed, the deployer finds the newest commit that removed it (the same

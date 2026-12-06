@@ -16,7 +16,7 @@ import express from 'express';
 import Redis from 'ioredis';
 import { REDIS_URL, log } from './common.js';
 import {
-  FAULTS, IMPLEMENTED, FIXABLE, faultKey, lastKey, RESTORES, restoringKey, baselineKey, DEPLOY_COMMIT,
+  FAULTS, IMPLEMENTED, FIXABLE, faultKey, lastKey, RESTORES, restoringKey, baselineKey, confirmingKey, DEPLOY_COMMIT,
 } from './faults.js';
 import { allDeploys, recordBadDeploy, recordDeploy, recordRollback } from './deploys.js';
 
@@ -90,11 +90,12 @@ routes.get('/deploys', async (req, res) => {
 // A fault runs until someone stops it, like a real incident. Only a start that asked for
 // duration_s has an end time (TTL); ttl -1 means "on, no end".
 routes.get('/faults', async (_req, res) => {
-  const [values, ttls, lasts, restoring] = await Promise.all([
+  const [values, ttls, lasts, restoring, confirming] = await Promise.all([
     redis.mget(FAULTS.map(faultKey)),
     Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f)))),
     Promise.all(FAULTS.map((f) => redis.hgetall(lastKey(f)))),
     Promise.all(FAULTS.map((f) => redis.hgetall(restoringKey(f)))),
+    Promise.all(FAULTS.map((f) => redis.hgetall(confirmingKey(f)))),
   ]);
   res.json(FAULTS.map((name, i) => {
     let startedAt = null;
@@ -110,6 +111,8 @@ routes.get('/faults', async (_req, res) => {
       last: Object.keys(lasts[i]).length ? lasts[i] : null,
       // The bug had been fixed on main: the deployer is putting it back ({status, at, commit}).
       restoring: Object.keys(restoring[i]).length ? restoring[i] : null,
+      // A new deploy while it runs: is the shop healthy on it? ({commit, healthy_s, need_s})
+      confirming: values[i] !== null && Object.keys(confirming[i]).length ? confirming[i] : null,
     };
   }));
 });

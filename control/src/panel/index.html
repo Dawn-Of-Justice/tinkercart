@@ -338,6 +338,13 @@ function render() {
       ui.last.hidden = false;
       ui.last.className = 'last' + (s.restoring.status === 'restoring' ? '' : ' warn');
       ui.last.textContent = '↺ ' + RESTORING[s.restoring.status];
+    } else if (live && s.confirming) {
+      const c = s.confirming, ok = Number(c.healthy_s) > 0;
+      ui.last.hidden = false;
+      ui.last.className = 'last' + (ok ? ' ok' : '');
+      ui.last.textContent = ok
+        ? `✓ Fix deployed (${String(c.commit).slice(0, 7)}), confirming: healthy for ${c.healthy_s} of ${c.need_s} s`
+        : `New deploy (${String(c.commit).slice(0, 7)}): waiting for the shop to recover`;
     } else renderLast(ui.last, live ? null : s.last);
   }
 }
@@ -388,7 +395,7 @@ async function refresh() {
   if ($('tokenVeil').classList.contains('open')) return;   // waiting for a token
   try {
     const list = await api('/faults');
-    for (const f of list) state[f.name] = { active: f.active, started_at: f.started_at, last: f.last, restoring: f.restoring };
+    for (const f of list) state[f.name] = { active: f.active, started_at: f.started_at, last: f.last, restoring: f.restoring, confirming: f.confirming };
     const n = list.filter((f) => f.active).length;
     setStatus(true, n ? `${n} fault${n > 1 ? 's' : ''} live` : 'Connected · shop healthy');
     render();

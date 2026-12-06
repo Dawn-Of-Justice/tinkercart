@@ -15,6 +15,7 @@ export const faultKey = (name) => `fault:${name}`;
 export const FIXABLE = new Set(['bad-deploy', 'db-pool-exhausted', 'workers-stall']);
 export const lastKey = (name) => `fault:last:${name}`;   // hash: how the last run ended
 export const runKey = (name) => `fault:run:${name}`;     // hash: the deployed commit when it started
+export const confirmingKey = (name) => `fault:confirming:${name}`; // hash: a new deploy being checked
 export const DEPLOY_COMMIT = 'deploy:commit';           // set by the deployer after each deploy
 export const DEPLOY_SUBJECT = 'deploy:subject';
 export const RESTORES = 'demo:restore';                 // faults whose bug the deployer must restore

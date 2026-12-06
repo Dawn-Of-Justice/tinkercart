@@ -217,8 +217,10 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              # The fullest pool of any client (checkout-api, order-workers).
-              expr: max(db_pool_in_use{service="orders-db"} / db_pool_size{service="orders-db"})
+              # The fullest pool of any client (checkout-api, order-workers), at its highest over
+              # the last minute: a pool that empties for a moment between queries is still
+              # saturated, so the alert fires once and resolves once instead of flapping.
+              expr: max(max_over_time((db_pool_in_use{service="orders-db"} / db_pool_size{service="orders-db"})[1m:5s]))
               instant: true
               range: false
           - refId: B

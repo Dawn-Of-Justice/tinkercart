@@ -24,7 +24,7 @@ import path from 'node:path';
 import Redis from 'ioredis';
 import pg from 'pg';
 import { REDIS_URL, DATABASE_URL, log, sleep } from './common.js';
-import { FAULTS, FIXABLE, faultKey, lastKey, runKey, DEPLOY_COMMIT, DEPLOY_SUBJECT } from './faults.js';
+import { FAULTS, FIXABLE, faultKey, lastKey, runKey, confirmingKey, DEPLOY_COMMIT, DEPLOY_SUBJECT } from './faults.js';
 import { currentVersion } from './deploys.js';
 
 const CHECKOUT_URL = process.env.CHECKOUT_URL || 'http://checkout-api:8080';
@@ -62,6 +62,10 @@ async function promValue(query) {
     return v === undefined || v === 'NaN' ? null : Number(v);
   } catch { return null; }
 }
+// "Fixed" means what customers see is fine, as an on-call engineer would judge it: checkout fast
+// (p95 under 2 s) and under 2% of orders failing, timeouts included. db-pool also needs its pool
+// below 90% on average over a minute (brief spikes are fine, a pool that stays full is not);
+// workers-stall needs jobs moving and a short queue.
 const ORDERS = 'service="checkout-api",route="/orders"';
 async function healthy(fault) {
   const [rps, errors, p95] = await Promise.all([
@@ -71,7 +75,7 @@ async function healthy(fault) {
   ]);
   if (!(rps > 0.5) || errors === null || errors > 0.02 || p95 === null || p95 > 2) return false;
   if (fault === 'db-pool-exhausted') {
-    const pool = await promValue('max(db_pool_in_use{service="orders-db"} / db_pool_size{service="orders-db"})');
+    const pool = await promValue('max(avg_over_time((db_pool_in_use{service="orders-db"} / db_pool_size{service="orders-db"})[1m:5s]))');
     return pool !== null && pool < 0.9;
   }
   if (fault === 'workers-stall') {
@@ -88,11 +92,20 @@ const healthySince = {};   // fault -> ms when it became healthy after a deploy
 const resolved = new Set(); // ended by a fix, not by Stop
 async function checkFixed(fault) {
   const [deployed, run] = await Promise.all([redis.get(DEPLOY_COMMIT), redis.hgetall(runKey(fault))]);
-  if (!deployed || !run.commit || deployed === run.commit) { delete healthySince[fault]; return; }
-  if (!(await healthy(fault))) { delete healthySince[fault]; return; }
+  const notYet = async () => { delete healthySince[fault]; await redis.del(confirmingKey(fault)); };
+  if (!deployed || !run.commit || deployed === run.commit) return notYet();
+  if (!(await healthy(fault))) {
+    // A fix is deployed but the shop is not healthy (yet): the panel says it is waiting.
+    await redis.hset(confirmingKey(fault), { commit: deployed, healthy_s: 0, need_s: HEALTHY_FOR_S });
+    delete healthySince[fault];
+    return;
+  }
   healthySince[fault] ??= Date.now();
-  if (Date.now() - healthySince[fault] < HEALTHY_FOR_S * 1000) return;
+  const healthyFor = Math.round((Date.now() - healthySince[fault]) / 1000);
+  await redis.hset(confirmingKey(fault), { commit: deployed, healthy_s: healthyFor, need_s: HEALTHY_FOR_S });
+  if (healthyFor < HEALTHY_FOR_S) return;
   delete healthySince[fault];
+  await redis.del(confirmingKey(fault));
   const subject = (await redis.get(DEPLOY_SUBJECT)) || '';
   resolved.add(fault);
   await redis.hset(lastKey(fault), { outcome: 'resolved', at: new Date().toISOString(), commit: deployed, subject });
@@ -187,7 +200,7 @@ for (;;) {
         await redis.hset(runKey(f), { commit: (await redis.get(DEPLOY_COMMIT)) || '' });
         resolved.delete(f);
       }
-      if (stopped(f)) await redis.del(runKey(f));
+      if (stopped(f)) await redis.del(runKey(f), confirmingKey(f));
       if (on[f] && tick % 5 === 0) await checkFixed(f);
     }
 
