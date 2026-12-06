@@ -133,7 +133,7 @@
       <p>Each card below is one fault you can switch on in the TinkerCart shop. Starting a fault makes the real services misbehave;
         Grafana notices within about 45 seconds, pages Nova, and Nova pages the on-call engineer.
         Stopping a fault puts the shop back to normal; the alert clears about a minute later.</p>
-      <p>One fault runs at a time, for up to 10 minutes, and switches itself off when its time runs out.
+      <p>One fault runs at a time, and it switches itself off when its time runs out.
         If someone else's fault is running, wait for it to finish or stop it first.</p>
       <div class="legend">
         <span><span class="chip page">page</span> wakes someone up</span>
@@ -204,7 +204,7 @@ const FAULTS = [
     what: "orders-db's disk fills in about 20 s and every write fails (500). Nothing in the runbooks or past incidents covers it.",
     page: ['CheckoutErrorsHigh'], tickets: ['DiskSpaceLow'], tags: ['no precedent'] },
 ];
-const DURATIONS = [[120, '2 min'], [300, '5 min'], [600, '10 min']];
+const DURATIONS = [[120, '2 min'], [300, '5 min'], [600, '10 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 hour']];
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };

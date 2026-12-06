@@ -5,7 +5,7 @@
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.vm.yml
 # Never publish on 0.0.0.0: the world VM has a public IP. The one deliberate exception is the
 # public fault panel (port 80 -> 8082): the hackathon prototype link. It has no token but only
-# starts and stops faults, one at a time, at most 10 minutes each.
+# starts and stops faults, one at a time.
 services:
   prometheus:
     ports:

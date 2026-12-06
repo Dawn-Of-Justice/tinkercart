@@ -96,8 +96,8 @@ merge. Nova never merges or deploys on its own. You will see those as coming fro
 ## From Surya, 2026-12-06 (later): public panel, `/deploys` for Nova, runbook links
 
 1. **The fault panel is public** for the hackathon prototype link: **http://34.47.168.250/panel**,
-   no token. Guardrails: one fault at a time, at most 10 minutes, 60 s between starts, and no
-   `/owners`. **Every start pages you for real**, whenever a judge presses it. If that's too much
+   no token. One guardrail: one fault at a time (each runs for the chosen time, up to 1 hour),
+   and no `/owners`. **Every start pages you for real**, whenever a judge presses it. If that's too much
    at night, we can route pages differently for the judging window. Tell me.
 2. **`GET /deploys` is reachable for Nova** at `http://10.160.0.2:8081/deploys?service=&since=`
    with header `X-World-Token`. The token is in Secret Manager as **`tinkercart-world-token`**.

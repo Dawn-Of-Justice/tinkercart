@@ -54,8 +54,8 @@ breaks, what it pages, a duration, Start/Stop, a countdown while live) and the r
 
 - **Public, no token:** **http://34.47.168.250/panel** (the hackathon prototype link; a reserved
   IP, port 80 opened by the firewall rule `allow-tinkercart-panel`). This listener (8082 in the
-  container) only lists, starts and stops faults and lists deploys, with guardrails: one fault at
-  a time, at most 10 minutes, and 60 s between starts. Every start really pages the on-call
+  container) only lists, starts and stops faults and lists deploys, one fault at a time (each
+  switches itself off after the chosen time, up to 1 hour). Every start really pages the on-call
   engineer through Nova.
 - **Private, with `WORLD_TOKEN`:** the full admin API on 8081, bound to `127.0.0.1` and to the
   internal `10.160.0.2` (for Nova's `GET /deploys`). Locally, through a tunnel:

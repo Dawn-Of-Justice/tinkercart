@@ -1,0 +1,8 @@
+{
+  "name": "tinkercart-fault-panel-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Cloud Run front door for the TinkerCart fault control panel",
+  "scripts": { "start": "node server.js" }
+}

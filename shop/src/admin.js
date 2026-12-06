@@ -7,8 +7,7 @@
 //   GET  /panel                   fault control panel (a page; no token to load it, its API calls send one)
 //
 // A second listener on PUBLIC_PORT (8082) serves the panel and the fault routes WITHOUT a token,
-// for the public prototype link, with guardrails: one fault at a time, at most 10 minutes, and a
-// cooldown between starts from the same address. It has no /owners.
+// for the public prototype link. One guardrail: one fault at a time. It has no /owners.
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import Redis from 'ioredis';
@@ -18,8 +17,7 @@ import { allDeploys, recordBadDeploy, recordRollback } from './deploys.js';
 
 const PORT = 8081;
 const PUBLIC_PORT = Number(process.env.PUBLIC_PORT || 8082);
-const PUBLIC_MAX_DURATION_S = 600;
-const PUBLIC_COOLDOWN_S = 60;
+
 const TOKEN = process.env.WORLD_TOKEN;
 const DEFAULT_DURATION_S = 900;
 const MAX_DURATION_S = 3600;
@@ -90,15 +88,11 @@ routes.post('/faults/:name/start', async (req, res) => {
   const name = checkName(req, res);
   if (!name) return;
   if (!IMPLEMENTED.has(name)) return res.status(501).json({ ok: false, error: `${name} is not built yet` });
-  const pub = req.app.locals.public === true;
-  const max = pub ? PUBLIC_MAX_DURATION_S : MAX_DURATION_S;
   const requested = Number(req.body?.duration_s ?? DEFAULT_DURATION_S);
-  const duration = Math.max(1, Math.min(max, Number.isFinite(requested) ? Math.round(requested) : DEFAULT_DURATION_S));
-  if (pub) {
+  const duration = Math.max(1, Math.min(MAX_DURATION_S, Number.isFinite(requested) ? Math.round(requested) : DEFAULT_DURATION_S));
+  if (req.app.locals.public === true) {
     const others = (await Promise.all(FAULTS.map(async (f) => (f !== name && (await redis.exists(faultKey(f)))) ? f : null))).filter(Boolean);
     if (others.length) return res.status(409).json({ ok: false, error: `${others[0]} is already running: one fault at a time. Stop it first.` });
-    const wait = publicCooldown(req.ip);
-    if (wait > 0) return res.status(429).json({ ok: false, error: `Please wait ${wait} s before starting another fault.` });
   }
   const wasActive = (await redis.exists(faultKey(name))) === 1;
   await redis.set(faultKey(name), JSON.stringify({ started_at: new Date().toISOString() }), 'EX', duration);
@@ -121,17 +115,6 @@ routes.post('/faults/:name/stop', async (req, res) => {
   }
   res.json({ ok: true });
 });
-
-// Starts from one address are spaced PUBLIC_COOLDOWN_S apart (public port only).
-const lastStart = new Map();
-function publicCooldown(ip) {
-  const now = Date.now();
-  const wait = Math.ceil(((lastStart.get(ip) || 0) + PUBLIC_COOLDOWN_S * 1000 - now) / 1000);
-  if (wait > 0) return wait;
-  lastStart.set(ip, now);
-  if (lastStart.size > 5000) lastStart.clear();
-  return 0;
-}
 
 app.use(routes);
 app.listen(PORT, '0.0.0.0', () => log(`world admin API listening on :${PORT}`));
