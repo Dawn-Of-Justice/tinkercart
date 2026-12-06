@@ -9,9 +9,43 @@ export const DATABASE_URL = process.env.DATABASE_URL || 'postgres://tinkercart:t
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// One line per event, UTC, minute-and-second stamps like a real service log.
-export function log(msg) {
-  console.log(`${new Date().toISOString().replace(/\.\d+Z$/, 'Z')} ${msg}`);
+// Service logs: one line per event,
+//   <UTC time> <LEVEL> <service> <message> key=value ...
+// Errors add error="..." and the first frames of the stack (at="frame < frame < ..."), on the
+// same line, so a log search returns the whole story in one entry.
+const quote = (v) => {
+  const t = String(v);
+  return /^[\w.:/@+-]+$/.test(t) ? t : JSON.stringify(t);
+};
+
+function frames(err) {
+  return String(err?.stack || '')
+    .split('\n')
+    .slice(1)
+    .map((l) => l.trim().replace(/^at /, ''))
+    .filter((l) => l && !l.includes('node:internal') && !l.includes('node_modules'))
+    .slice(0, 4)
+    .join(' < ');
+}
+
+export function createLogger(service) {
+  const write = (level, msg, fields = {}, err) => {
+    const parts = [new Date().toISOString(), level.padEnd(5), service, msg];
+    for (const [k, v] of Object.entries(fields || {})) {
+      if (v !== undefined && v !== null && v !== '') parts.push(`${k}=${quote(v)}`);
+    }
+    if (err) {
+      parts.push(`error=${quote(`${err.name || 'Error'}: ${err.message}`)}`);
+      const at = frames(err);
+      if (at) parts.push(`at=${quote(at)}`);
+    }
+    (level === 'ERROR' || level === 'WARN' ? console.error : console.log)(parts.join(' '));
+  };
+  return {
+    info: (msg, fields) => write('INFO', msg, fields),
+    warn: (msg, fields, err) => write('WARN', msg, fields, err),
+    error: (msg, fields, err) => write('ERROR', msg, fields, err),
+  };
 }
 
 // Latency buckets from healthy (tens of ms) up past the 10 s checkout timeout. The 10.5 edge

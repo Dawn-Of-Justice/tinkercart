@@ -1,5 +1,6 @@
-// Fault state lives in Redis as keys `fault:<name>`, so every process sees the same
-// switchboard. A fault stays on until it is stopped (a start may ask for a TTL instead).
+// Fault state lives in Redis as keys `fault:<name>` (control side only: shop/ never reads
+// them). A fault stays on until it is stopped (a start may ask for a TTL instead). agent.js and
+// provider.js turn a key into a real cause in the shop.
 
 export const FAULTS = ['workers-stall', 'bad-deploy', 'db-pool-exhausted', 'payments-slow', 'novel-disk-full'];
 

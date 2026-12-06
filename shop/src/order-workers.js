@@ -1,28 +1,26 @@
 // order-workers: take a job from order-queue, charge it through payments-gateway, mark the
 // order paid, and tell checkout-api the payment is confirmed.
 //
-// Fault `workers-stall`: the workers hang. The process stays up (worker_active does not
-// drop) but no job is taken, so the queue grows and checkout times out.
-// Fault `novel-disk-full`: orders-db cannot write, so marking an order paid fails (the charge
-// already went through: the order stays pending although the customer paid).
+// When the provider answers 503 with Retry-After, the worker waits that long and tries the
+// charge once more (provider client v7, "retry once on provider 503").
 import express from 'express';
 import Redis from 'ioredis';
 import pg from 'pg';
 import {
   QUEUE, DONE_CHANNEL, REDIS_URL, DATABASE_URL, LATENCY_BUCKETS,
-  client, log, sleep, metricsRoute, registerDbPoolMetrics,
+  client, createLogger, sleep, metricsRoute, registerDbPoolMetrics,
 } from './common.js';
-import { watchFaults } from './faults.js';
 
 const METRICS_PORT = 9101;
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY || 4);
 const DB_POOL_SIZE = Number(process.env.WORKER_DB_POOL_SIZE || 5);
 const PAYMENTS_URL = process.env.PAYMENTS_URL || 'http://payments-gateway:8090';
 const SERVICE = 'order-workers';
+const log = createLogger(SERVICE);
 
 const publisher = new Redis(REDIS_URL);
-const faults = watchFaults(new Redis(REDIS_URL));
 const pool = new pg.Pool({ connectionString: DATABASE_URL, max: DB_POOL_SIZE });
+pool.on('error', (e) => log.error('idle database connection failed', {}, e));
 
 // ---- metrics (names fixed by the contract) ----
 const processed = new client.Counter({
@@ -50,11 +48,9 @@ const paymentsDuration = new client.Histogram({
 });
 registerDbPoolMetrics(pool, DB_POOL_SIZE, SERVICE);
 
-async function charge(job) {
+async function callGateway(job) {
   const started = process.hrtime.bigint();
-  let ok = false;
-  let declined = false;
-  let error;
+  let result = { ok: false, declined: false, error: undefined, retryAfter: 0 };
   let outcome = 'error';
   try {
     const res = await fetch(`${PAYMENTS_URL}/charge`, {
@@ -64,40 +60,54 @@ async function charge(job) {
       signal: AbortSignal.timeout(30000),
     });
     if (res.ok) {
-      ok = true;
+      result.ok = true;
       outcome = 'ok';
     } else {
       const body = await res.json().catch(() => ({}));
-      declined = res.status === 402; // the bank said no: the provider itself is fine
-      if (declined) outcome = 'declined';
-      error = body.error || `payment gateway ${res.status}`;
+      result.declined = res.status === 402; // the bank said no: the provider itself is fine
+      if (result.declined) outcome = 'declined';
+      result.error = body.error || `payment gateway ${res.status}`;
+      if (res.status === 503) result.retryAfter = Number(res.headers.get('retry-after')) || 0;
     }
   } catch (e) {
-    error = e.name === 'TimeoutError' ? 'payment gateway timeout' : 'payment gateway unreachable';
+    result.error = e.name === 'TimeoutError' ? 'payment gateway timeout' : 'payment gateway unreachable';
   }
   const seconds = Number(process.hrtime.bigint() - started) / 1e9;
   paymentsDuration.observe({ service: 'payments-gateway', outcome }, seconds);
-  return { ok, declined, error, seconds };
+  return { ...result, seconds };
 }
 
-async function handle(job) {
-  const { ok, declined, error, seconds } = await charge(job);
+async function charge(job, worker) {
+  let result = await callGateway(job);
+  if (!result.ok && result.retryAfter > 0) {
+    log.warn('payment provider unavailable, retrying after Retry-After', {
+      order: job.orderId, worker, retry_after_s: result.retryAfter, error: result.error,
+    });
+    await sleep(result.retryAfter * 1000);
+    result = await callGateway(job);
+  }
+  return result;
+}
+
+async function handle(job, worker) {
+  const { ok, declined, error, seconds } = await charge(job, worker);
   try {
-    if (faults.isActive('novel-disk-full')) throw new Error('could not extend file "base/16384/16391": No space left on device');
     await pool.query('UPDATE orders SET status = $2, updated_at = now() WHERE id = $1', [job.orderId, ok ? 'paid' : 'failed']);
   } catch (e) {
-    log(`db update failed order=${job.orderId}: ${e.message}`);
+    log.error('db update failed', { order: job.orderId, worker, charged: ok }, e);
   }
   processed.inc({ service: SERVICE });
   await publisher.publish(DONE_CHANNEL, JSON.stringify({ jobId: job.jobId, ok, declined, error }));
-  log(`job ${ok ? 'paid' : 'failed'} payments=${Math.round(seconds * 1000)}ms ${error ? error + ' ' : ''}order=${job.orderId}`);
+  const fields = { order: job.orderId, worker, payments_ms: Math.round(seconds * 1000), error };
+  if (ok || declined) log.info(`job ${ok ? 'paid' : 'declined'}`, fields);
+  else log.warn('job failed', fields);
 }
 
 // Skipped jobs come in bursts of thousands after a stall: log a count, not one line each.
 let skippedSinceLog = 0;
 setInterval(() => {
   if (skippedSinceLog > 0) {
-    log(`skipped ${skippedSinceLog} abandoned jobs (checkout already gave up on them)`);
+    log.info('skipped abandoned jobs (checkout already gave up on them)', { count: skippedSinceLog });
     skippedSinceLog = 0;
   }
 }, 5000).unref();
@@ -105,16 +115,11 @@ setInterval(() => {
 async function workerLoop(n) {
   const conn = new Redis(REDIS_URL); // BRPOP blocks, so each worker has its own connection
   for (;;) {
-    if (faults.isActive('workers-stall')) {
-      // Hung: alive, holding no job, logging nothing.
-      await sleep(500);
-      continue;
-    }
     let item;
     try {
       item = await conn.brpop(QUEUE, 1);
     } catch (e) {
-      log(`worker ${n}: queue error ${e.message}`);
+      log.error('queue read failed', { worker: n }, e);
       await sleep(1000);
       continue;
     }
@@ -127,14 +132,14 @@ async function workerLoop(n) {
       skippedSinceLog++;
       continue;
     }
-    await handle(job);
+    await handle(job, n);
   }
 }
 
 const app = express();
 metricsRoute(app);
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
-app.listen(METRICS_PORT, '0.0.0.0', () => log(`order-workers: ${CONCURRENCY} workers, metrics on :${METRICS_PORT}`));
+app.listen(METRICS_PORT, '0.0.0.0', () => log.info('started', { workers: CONCURRENCY, metrics_port: METRICS_PORT }));
 
 active.set({ service: SERVICE }, CONCURRENCY);
 for (let i = 1; i <= CONCURRENCY; i++) workerLoop(i);

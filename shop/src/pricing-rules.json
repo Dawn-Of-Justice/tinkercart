@@ -1,0 +1,9 @@
+{
+  "version": "2026-12-03",
+  "source": "pricing-rules-service export, migration batch 1 (PRC-212)",
+  "regions": {
+    "north": { "currency": "INR", "delivery_fee_paise": 3900, "free_delivery_from_paise": 39900 },
+    "south": { "currency": "INR", "delivery_fee_paise": 3900, "free_delivery_from_paise": 39900 },
+    "west": { "currency": "INR", "delivery_fee_paise": 4400, "free_delivery_from_paise": 44900 }
+  }
+}

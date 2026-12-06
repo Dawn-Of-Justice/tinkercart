@@ -1,12 +1,37 @@
-# Extra settings for the world VM only (contract section 0): Nova, on its own VM, reads
-# Prometheus over the internal network, and Nova's link service (Cloud Run, over the VPC)
-# serves the public, read-only shop dashboard from Grafana. Nova also reads the admin API
-# (GET /deploys, with WORLD_TOKEN) on the internal address. Turn it on in the VM's .env with
-#   COMPOSE_FILE=docker-compose.yml:docker-compose.vm.yml
-# Never publish on 0.0.0.0: the world VM has a public IP. The one deliberate exception is the
-# public fault panel (port 80 -> 8082): the hackathon prototype link. It has no token but only
-# starts and stops faults, one at a time.
+# Extra settings for the world VM only. In the VM's .env:
+#   COMPOSE_FILE=docker-compose.yml:control/docker-compose.control.yml:docker-compose.vm.yml
+#
+# - Nova, on its own VM, reads Prometheus and the admin API (GET /deploys, with WORLD_TOKEN) over
+#   the internal network; Nova's link service (Cloud Run, over the VPC) serves the public,
+#   read-only shop dashboard from Grafana.
+# - Never publish on 0.0.0.0: the world VM has a public IP. The one deliberate exception is the
+#   public fault panel (port 80 -> 8082), the hackathon prototype link.
+# - orders-db keeps its data on /srv/orders-db, a 4 GiB disk of its own (tools/vm-orders-db-disk.sh),
+#   so a full disk is real and stays contained.
+# - The shop's logs (checkout-api, order-workers, payments-gateway, orders-db, order-queue) go to
+#   Cloud Logging (log name gcplogs-docker-driver), where Nova can search them.
+x-cloud-logs: &cloud-logs
+  logging:
+    driver: gcplogs
+    options:
+      gcp-log-cmd: "false"
+
 services:
+  orders-db:
+    <<: *cloud-logs
+    volumes:
+      - /srv/orders-db/pgdata:/var/lib/postgresql/data
+  order-queue:
+    <<: *cloud-logs
+  checkout-api:
+    <<: *cloud-logs
+  order-workers:
+    <<: *cloud-logs
+  payments-gateway:
+    <<: *cloud-logs
+  orders-db-host-metrics:
+    volumes:
+      - /srv/orders-db:/pgdata:ro
   prometheus:
     ports:
       - "${WORLD_INTERNAL_IP:-10.160.0.2}:9090:9090"
@@ -17,3 +42,6 @@ services:
     ports:
       - "${WORLD_INTERNAL_IP:-10.160.0.2}:8081:8081"
       - "${PUBLIC_PANEL_PORT:-80}:8082"
+  fault-agent:
+    volumes:
+      - /srv/orders-db:/pgvol

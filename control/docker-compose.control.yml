@@ -1,0 +1,62 @@
+# Control side of the demo: not part of TinkerCart. Paths are relative to the repository root
+# (the first compose file's folder). Add it with COMPOSE_FILE in .env, see .env.example.
+#   admin           fault panel and admin API (faults, deploy history, owners)
+#   fault-agent     turns a started fault into a real cause in the shop, and undoes it
+#   payment-provider  the outside payment provider's sandbox
+#   loadgen         customers
+x-control: &control
+  image: tinkercart-control:latest
+  pull_policy: never
+  restart: unless-stopped
+  environment:
+    REDIS_URL: redis://order-queue:6379
+    DATABASE_URL: postgres://tinkercart:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@orders-db:5432/orders
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "3" }
+
+services:
+  admin:
+    <<: *control
+    build: ./control
+    command: ["node", "src/admin.js"]
+    environment:
+      REDIS_URL: redis://order-queue:6379
+      WORLD_TOKEN: ${WORLD_TOKEN:?set WORLD_TOKEN in .env}
+    ports:
+      - "127.0.0.1:8081:8081"   # admin API, needs X-World-Token
+      - "127.0.0.1:8082:8082"   # public fault panel, no token
+    depends_on:
+      order-queue: { condition: service_healthy }
+
+  fault-agent:
+    <<: *control
+    command: ["node", "src/agent.js"]
+    user: root                  # Docker socket (restart order-workers) and the disk volume
+    environment:
+      REDIS_URL: redis://order-queue:6379
+      DATABASE_URL: postgres://tinkercart:${POSTGRES_PASSWORD}@orders-db:5432/orders
+      CHECKOUT_URL: http://checkout-api:8080
+      WORKERS_CONTAINER: world-order-workers-1
+      DISK_FILL_DIR: /pgvol
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - orders-db-data:/pgvol   # on a laptop this is the whole disk: the agent refuses to fill it
+    depends_on:
+      admin: { condition: service_started }
+
+  payment-provider:
+    <<: *control
+    command: ["node", "src/provider.js"]
+    depends_on:
+      admin: { condition: service_started }
+
+  loadgen:
+    <<: *control
+    command: ["node", "src/loadgen.js"]
+    environment:
+      CHECKOUT_URL: http://checkout-api:8080
+      LOADGEN_RPS: ${LOADGEN_RPS:-5}
+      LOADGEN_DAILY_SHAPE: ${LOADGEN_DAILY_SHAPE:-true}
+    depends_on:
+      admin: { condition: service_started }

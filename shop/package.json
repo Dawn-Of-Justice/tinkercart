@@ -2,7 +2,7 @@
   "name": "tinkercart-shop",
   "version": "0.1.0",
   "private": true,
-  "description": "TinkerCart: the fictional shop that breaks on purpose, for the Earshot demo",
+  "description": "TinkerCart shop services: checkout-api, order-workers, payments-gateway",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,9 +10,7 @@
   "scripts": {
     "checkout-api": "node src/checkout-api.js",
     "order-workers": "node src/order-workers.js",
-    "payments-gateway": "node src/payments-gateway.js",
-    "admin": "node src/admin.js",
-    "loadgen": "node src/loadgen.js"
+    "payments-gateway": "node src/payments-gateway.js"
   },
   "dependencies": {
     "express": "^4.21.2",

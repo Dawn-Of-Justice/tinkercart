@@ -1,0 +1,11 @@
+groups:
+  - name: orders-db-disk
+    rules:
+      # Free share of orders-db's data volume, 0 to 1 (DiskSpaceLow alerts below 0.1).
+      - record: disk_free_ratio
+        expr: >
+          node_filesystem_avail_bytes{job="orders-db-host",mountpoint="/pgdata"}
+          / node_filesystem_size_bytes{job="orders-db-host",mountpoint="/pgdata"}
+        labels:
+          service: orders-db
+          volume: pgdata

@@ -1,0 +1,16 @@
+{
+  "name": "tinkercart-control",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Control side of the TinkerCart demo: fault panel and admin API, fault agent, payment provider sandbox, loadgen. Not part of the shop.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ioredis": "^5.4.2",
+    "pg": "^8.13.1",
+    "prom-client": "^15.1.3"
+  }
+}

@@ -1,4 +1,4 @@
-// loadgen: pretend customers.
+// loadgen: pretend customers (control side, not TinkerCart's code).
 // - Arrivals are random (Poisson) around LOADGEN_RPS orders a second.
 // - Traffic has a daily shape in India time (quiet before dawn, busiest in the evening)
 //   and a slow random drift, so the graphs look lived-in.
@@ -10,6 +10,14 @@ const CHECKOUT_URL = process.env.CHECKOUT_URL || 'http://checkout-api:8080';
 const BASE_RPS = Number(process.env.LOADGEN_RPS || 5);
 const DAILY_SHAPE = process.env.LOADGEN_DAILY_SHAPE !== 'false';
 const RETRY_DELAY_MS = 1500;
+
+// Where orders are delivered, by share of orders.
+const REGIONS = [['north', 0.22], ['south', 0.26], ['west', 0.22], ['east', 0.14], ['north-east', 0.08], ['central', 0.08]];
+function pickRegion() {
+  let r = Math.random();
+  for (const [name, share] of REGIONS) { if ((r -= share) < 0) return name; }
+  return 'south';
+}
 
 // Relative traffic for each hour of the day, IST. Kept between 0.6 and 1.4 so that even a
 // 3 a.m. demo has enough orders for the faults to show.
@@ -33,7 +41,7 @@ setInterval(() => {
 
 const stats = { orders: 0, paid: 0, timeouts: 0, failed: 0, retries: 0, retryPaid: 0 };
 
-async function post(orderId, amount, attempt) {
+async function post(orderId, amount, region, attempt) {
   try {
     const res = await fetch(`${CHECKOUT_URL}/orders`, {
       method: 'POST',
@@ -42,7 +50,7 @@ async function post(orderId, amount, attempt) {
         'Idempotency-Key': orderId,
         'X-Retry-Attempt': String(attempt),
       },
-      body: JSON.stringify({ order_id: orderId, amount_paise: amount }),
+      body: JSON.stringify({ order_id: orderId, amount_paise: amount, delivery: { region } }),
       signal: AbortSignal.timeout(20000),
     });
     return res.status;
@@ -54,12 +62,13 @@ async function post(orderId, amount, attempt) {
 async function customer() {
   const orderId = `ord_${randomUUID().slice(0, 8)}`;
   const amount = 9900 + Math.floor(Math.random() * 240000); // ₹99 to ₹2,499
+  const region = pickRegion();
   stats.orders++;
-  let status = await post(orderId, amount, 0);
+  let status = await post(orderId, amount, region, 0);
   if (status === 504 || status === 0) {
     stats.retries++;
     await sleep(RETRY_DELAY_MS);
-    status = await post(orderId, amount, 1);
+    status = await post(orderId, amount, region, 1);
     if (status === 200) stats.retryPaid++;
   }
   if (status === 200) stats.paid++;

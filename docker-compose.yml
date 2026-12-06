@@ -1,7 +1,8 @@
 name: world  # keeps the existing volumes (Grafana, Prometheus, Postgres) whatever the folder is called
-# TinkerCart: the world that breaks. `docker compose up -d --build` from this folder.
-# Ports are published on 127.0.0.1 only: reach them from the same machine, or through an
-# SSH tunnel to the VM. Ports are fixed by docs/contract.md.
+# TinkerCart: the shop, its database and queue, and its monitoring.
+# `docker compose up -d --build` from this folder; set COMPOSE_FILE in .env (see .env.example)
+# to add the control side (control/docker-compose.control.yml). Ports are published on
+# 127.0.0.1 only: reach them from the same machine, or through an SSH tunnel to the VM.
 
 # Every shop process runs the same image. Only checkout-api builds it (below); the others
 # reuse it, since parallel builds of one tag collide.
@@ -43,8 +44,8 @@ services:
   payments-gateway:
     <<: *shop
     command: ["node", "src/payments-gateway.js"]
-    depends_on:
-      order-queue: { condition: service_healthy }
+    environment:
+      PAYMENT_PROVIDER_URL: ${PAYMENT_PROVIDER_URL:-http://payment-provider:8095}
 
   checkout-api:
     <<: *shop
@@ -73,28 +74,13 @@ services:
       orders-db: { condition: service_healthy }
       checkout-api: { condition: service_started }
 
-  admin:
-    <<: *shop
-    command: ["node", "src/admin.js"]
-    environment:
-      REDIS_URL: redis://order-queue:6379
-      WORLD_TOKEN: ${WORLD_TOKEN:?set WORLD_TOKEN in .env}
-    ports:
-      - "127.0.0.1:8081:8081"   # admin API, needs X-World-Token
-      - "127.0.0.1:8082:8082"   # public fault panel, no token (guarded)
-    depends_on:
-      order-queue: { condition: service_healthy }
-
-  loadgen:
-    <<: *shop
-    command: ["node", "src/loadgen.js"]
-    environment:
-      CHECKOUT_URL: http://checkout-api:8080
-      LOADGEN_RPS: ${LOADGEN_RPS:-5}
-      LOADGEN_DAILY_SHAPE: ${LOADGEN_DAILY_SHAPE:-true}
-    depends_on:
-      checkout-api: { condition: service_started }
-      order-workers: { condition: service_started }
+  # Disk usage of orders-db's volume, for disk_free_ratio (prometheus/rules.yml).
+  orders-db-host-metrics:
+    image: prom/node-exporter:v1.8.2
+    restart: unless-stopped
+    command: ["--collector.disable-defaults", "--collector.filesystem"]
+    volumes:
+      - orders-db-data:/pgdata:ro
 
   prometheus:
     image: prom/prometheus:v3.1.0
@@ -104,6 +90,7 @@ services:
       - --storage.tsdb.retention.time=15d
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
       - prometheus-data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
