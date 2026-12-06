@@ -72,9 +72,12 @@ Each fault pages exactly once. Like a real incident, a fault keeps going until s
 they can also end the way a real incident does: someone merges a fix to `main`, the VM deploys it
 (below), and once the shop has been healthy for 60 s (no 5xx, checkout p95 under 2 s, plus a
 free pool or a moving queue) the fault ends as **resolved**. The panel shows the commit that fixed
-it. Then the deployer reverts that fix on `main` and deploys the revert, so the next run breaks
-the same way; the causes have stopped by then, so the restored bug lies dormant. Stop still works
-as before. `payments-slow` and `novel-disk-full` have no code fix and only end with Stop.
+it. The fix stays on `main`. **Every Start puts the bug back first if it is gone**, however and
+whenever it was fixed: the admin runs a quick repro check (`control/src/repro.mjs`) on the
+deployed code; if the bug is fixed, the deployer finds the newest commit that removed it (the same
+check on each shop commit, walking back from `main`), reverts just that commit as tinkercart-bot,
+rebuilds only the service it touches, and pushes the revert. Orders break about 20-30 s after
+Start instead of at once; the card says so meanwhile. Stop still works as before. `payments-slow` and `novel-disk-full` have no code fix and only end with Stop.
 
 **Control panel.** The admin service serves a page at `/panel`: one card per fault (what
 breaks, what it pages, Start/Stop, how long it has been running) and the recent deploys.
@@ -178,15 +181,16 @@ and tell B each time.
 
 ## On the cloud VM
 
-**Deploys: `main` is what runs.** `tools/vm-autodeploy.py` runs every 20 s (systemd timer
-`tinkercart-autodeploy`, installed once with `tools/vm-autodeploy-install.sh` in
-`~/tinkercart/world`, a checkout of this repository). When `main` moves it resets to it, runs
+**Deploys: `main` is what runs.** `tools/vm-autodeploy.py` is an always-on systemd service
+(`tinkercart-autodeploy`, installed once with `tools/vm-autodeploy-install.sh` in
+`~/tinkercart/world`, a checkout of this repository); it checks `main` every 20 s and wakes at once
+when a Start needs a bug put back. When `main` moves it resets to it, runs
 `docker compose up -d --build`, and records one deploy per shop service whose code changed
 (`GET /deploys`, with the commit). A merge is live about a minute later; nobody copies files to
-the VM any more. Logs: `journalctl -u tinkercart-autodeploy -f`. After a fix resolves a fault it
-also pushes the revert, which needs `TINKERCART_GITHUB_TOKEN` in the VM's `.env` (fine-grained,
-this repository only, Contents: read and write). Without it the panel says the fix is still live
-and the revert waits until the token is added.
+the VM any more. Logs: `journalctl -u tinkercart-autodeploy -f`. Putting a bug back pushes a
+revert, which needs `TINKERCART_GITHUB_TOKEN` in the VM's `.env` (fine-grained, this repository
+only, Contents: read and write); it is set. The tag `fault-baseline` marks a commit with all three
+bugs.
 
 The world runs on the Compute Engine VM `tinkercart-world` (`asia-south1-a`). From a laptop,
 open a tunnel and browse to http://localhost:3000:

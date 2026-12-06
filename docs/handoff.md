@@ -206,3 +206,11 @@ they were.
 - **For Nova:** nothing required. Useful: after an engineer merges Nova's PR, Nova can follow up
   from `GET /faults` (`last.outcome == "resolved"`, `last.commit`) or simply from the resolved
   alert.
+
+**Update, same evening: the bug comes back on Start, not right after the fix.** A fix that Nova
+opens and someone merges now stays on `main` (as your PR #4 did). When someone next starts that
+fault, the world checks whether the bug is still in the running code; if not, tinkercart-bot
+reverts the newest commit that fixed it ("Revert \"...\"", pushed to `main`, deployed in about
+20-30 s) and the fault proceeds. So expect tinkercart-bot reverts of Nova's fixes in the history
+and in `/deploys`; the fixer will see the bug again on the next run. `GET /faults` has
+`restoring: {status, at}` while that happens. PR #4 itself was reverted this way at 16:21 UTC.
