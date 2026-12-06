@@ -137,7 +137,7 @@ errors in its logs:
 
 | Fault | Real cause | Root cause in the code (what a good fix PR changes) |
 |---|---|---|
-| `bad-deploy` | release v42 restarts checkout-api with the v2 pricing rules client | `shop/src/pricing-rules.js` `applyRegionalPricing`: no fallback for regions missing from `pricing-rules.json` (east, north-east, central): `TypeError`, ~30% of orders. Rollback to v41 is the immediate fix |
+| `bad-deploy` | the next release (v42, v43, ...) restarts checkout-api with the v2 pricing rules client | `shop/src/pricing-rules.js` `applyRegionalPricing`: no fallback for regions missing from `pricing-rules.json` (east, north-east, central): `TypeError`, ~30% of orders. Rollback to v41 is the immediate fix |
 | `db-pool-exhausted` | the support dashboard calls `POST /internal/exports/orders-by-region` every 30 s | `shop/src/exports.js`: all 12 regions in parallel through checkout's own 10-connection pool, each holding its connection for minutes |
 | `workers-stall` | the payment provider is in maintenance: `503`, `Retry-After: 3600` | `shop/src/order-workers.js` `charge()`: sleeps whatever Retry-After says, uncapped, while holding the job |
 | `payments-slow` | the provider answers in ~5 s | none: outside the code (do not restart) |
@@ -180,7 +180,7 @@ gcloud logging read 'logName="projects/hackathon-510415/logs/gcplogs-docker-driv
 3. **`get_recent_deploys`** is still a stub in `nova/agent-adk/nova_agent/tools.py`. The endpoint
    is live: `GET http://10.160.0.2:8081/deploys?service=checkout-api&since=<RFC3339>` with header
    `X-World-Token` (Secret Manager `tinkercart-world-token`; the `secretAccessor` grant from my
-   earlier note is still needed). bad-deploy writes v42 there, and the rollback on stop.
+   earlier note is still needed). bad-deploy writes the next version there (v42, v43, ...), and the rollback on stop.
 4. Optional: a disk signal for the evidence panel, `min(disk_free_ratio{service="orders-db"})`
    (now a recording rule over node-exporter, same name and labels as before).
 
