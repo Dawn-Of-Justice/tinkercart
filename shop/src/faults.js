@@ -3,8 +3,8 @@
 
 export const FAULTS = ['workers-stall', 'bad-deploy', 'db-pool-exhausted', 'payments-slow', 'novel-disk-full'];
 
-// Faults whose behaviour exists in the services today. The rest answer 501 until built.
-export const IMPLEMENTED = new Set(['workers-stall', 'payments-slow']);
+// Faults whose behaviour exists in the services (all five since 2026-12-06).
+export const IMPLEMENTED = new Set(FAULTS);
 
 export const faultKey = (name) => `fault:${name}`;
 

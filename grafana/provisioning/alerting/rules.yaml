@@ -51,6 +51,44 @@ groups:
           __dashboardUid__: shop-overview
           __panelId__: "2"
 
+      - uid: checkout-errors
+        title: CheckoutErrorsHigh
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # 5xx other than 504: timeouts belong to CheckoutTimeoutsHigh, so one fault pages once.
+              expr: (sum(rate(http_requests_total{service="checkout-api",route="/orders",status=~"5..",status!="504"}[1m])) or vector(0)) / sum(rate(http_requests_total{service="checkout-api",route="/orders"}[1m]))
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.05] }
+        for: 10s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: checkout-api
+          severity: page
+        annotations:
+          summary: Checkout failing more than 5% of orders
+          description: Share of POST /orders on checkout-api answering 5xx other than 504 is above 5%. Timeouts (504) are CheckoutTimeoutsHigh; these are orders failing outright.
+          runbook_id: rb-checkout-errors
+          __dashboardUid__: shop-overview
+          __panelId__: "3"
+
   # Tickets: they do not wake anyone. Grafana posts them in Discord #alerts, so one fault
   # gives a pile of raw red notifications next to Nova's single briefing.
   - orgId: 1
@@ -169,3 +207,79 @@ groups:
           runbook_id: rb-checkout-timeouts
           __dashboardUid__: shop-overview
           __panelId__: "6"
+
+      - uid: db-pool-saturated
+        title: DbPoolSaturated
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # The fullest pool of any client (checkout-api, order-workers).
+              expr: max(db_pool_in_use{service="orders-db"} / db_pool_size{service="orders-db"})
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.9] }
+        for: 10s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: orders-db
+          severity: ticket
+        annotations:
+          summary: A database connection pool is over 90% in use
+          description: db_pool_in_use / db_pool_size for one of the orders-db clients (checkout-api or order-workers) is above 0.9. New queries wait for a connection.
+          runbook_id: rb-checkout-timeouts
+          __dashboardUid__: shop-overview
+          __panelId__: "7"
+
+      - uid: disk-space-low
+        title: DiskSpaceLow
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # No runbook or past incident covers this (novel-disk-full has no precedent).
+              expr: min(disk_free_ratio{service="orders-db"})
+              instant: true
+              range: false
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [0.1] }
+        for: 10s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels:
+          service: orders-db
+          severity: ticket
+        annotations:
+          summary: orders-db volume less than 10% free
+          description: disk_free_ratio on the orders-db data volume is below 0.1. At zero, every write to the database fails.
+          runbook_id: rb-orders-db-disk
+          __dashboardUid__: shop-overview
+          __panelId__: "7"

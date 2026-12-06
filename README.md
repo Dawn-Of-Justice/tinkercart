@@ -27,7 +27,17 @@ docker compose up -d --build
 docker compose logs -f checkout-api
 ```
 
-## Faults (milestone 1: `workers-stall`, `payments-slow`)
+## Faults
+
+| Fault | What breaks | Page | Tickets |
+|---|---|---|---|
+| `workers-stall` | workers hang silently; queue grows, checkout times out | `CheckoutTimeoutsHigh` | `WorkersNotProcessing`, `OrderQueueBacklog` |
+| `payments-slow` | payment provider takes ~5 s per charge; same symptoms, opposite fix (do not restart) | `CheckoutTimeoutsHigh` | `PaymentsLatencyHigh`, `OrderQueueBacklog` |
+| `bad-deploy` | ships checkout-api v42 with a bug that fails ~30% of orders fast (`TypeError`, 500); writes the deploy, and its rollback on stop | `CheckoutErrorsHigh` | – |
+| `db-pool-exhausted` | a runaway "support export" query holds all of checkout's database connections; orders wait, then 504. On stop the query is cancelled | `CheckoutTimeoutsHigh` | `DbPoolSaturated` |
+| `novel-disk-full` | orders-db's disk fills in ~20 s; every write fails (500). Nothing in the corpus covers it, on purpose | `CheckoutErrorsHigh` | `DiskSpaceLow` |
+
+Each fault pages exactly once. Start and stop them with the admin API:
 
 ```sh
 TOKEN=$(grep ^WORLD_TOKEN= .env | cut -d= -f2)
@@ -37,6 +47,13 @@ curl -s -X POST -H "X-World-Token: $TOKEN" -H 'Content-Type: application/json' \
 curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/stop
 ```
 
+## Deploy history
+
+`GET /deploys?service=<s>&since=<RFC3339>` on the admin API (header `X-World-Token`), oldest
+first. It starts with the releases in `shop/src/deploys.js` (the last three match Discord
+`#deploys`); `bad-deploy` adds the next checkout-api version when it starts and a rollback
+record when it is stopped (not when it times out by itself).
+
 ## Alerts
 
 | Rule | Service | Severity | Goes to | Fires when |
@@ -45,8 +62,11 @@ curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/s
 | `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed in 30 s while the queue is not empty, for 10 s |
 | `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 10 s |
 | `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 10 s |
+| `CheckoutErrorsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | > 5% of orders fail with a 5xx other than 504, for 10 s |
+| `DbPoolSaturated` | orders-db | ticket | Discord #alerts | any client's connection pool > 90% in use, for 10 s |
+| `DiskSpaceLow` | orders-db | ticket | Discord #alerts | orders-db volume < 10% free, for 10 s |
 
-One `workers-stall` gives one page and two tickets. The Discord webhook URL goes in `.env`
+`CheckoutErrorsHigh` leaves out 504s, so a timeout fault never pages twice. The Discord webhook URL goes in `.env`
 as `DISCORD_ALERTS_WEBHOOK_URL` (a secret; until it is set, ticket deliveries fail harmlessly).
 
 ### The page in detail

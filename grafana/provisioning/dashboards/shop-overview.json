@@ -29,7 +29,7 @@
       "id": 2,
       "type": "timeseries",
       "title": "Checkout p95 latency",
-      "description": "How long customers wait on \"processing payment\". Pages above 2 s for 3 min (CheckoutTimeoutsHigh). Checkout gives up at 10 s.",
+      "description": "How long customers wait on \"processing payment\". Pages above 2 s for 10 s (CheckoutTimeoutsHigh). Checkout gives up at 10 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -417,7 +417,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Payments p95 latency",
-      "description": "Latency of calls from workers to the payment provider. Ticket above 3 s for 3 min.",
+      "description": "Latency of calls from workers to the payment provider. Ticket above 3 s for 10 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -466,6 +466,70 @@
                 "value": 3
               }
             ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Database: pool use and disk free",
+      "description": "Share of each orders-db connection pool in use (ticket above 90%), and free space on the orders-db volume (ticket below 10%; at zero every write fails).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "expr": "max by (client) (db_pool_in_use{service=\"orders-db\"} / db_pool_size{service=\"orders-db\"})",
+          "legendFormat": "pool in use: {{client}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "range": true,
+          "expr": "min(disk_free_ratio{service=\"orders-db\"})",
+          "legendFormat": "disk free: orders-db"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "off"
+            }
           }
         },
         "overrides": []
