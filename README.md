@@ -68,6 +68,14 @@ agent refuses to fill the disk.
 Each fault pages exactly once. Like a real incident, a fault keeps going until someone stops it
 (a start through the token API may still pass `duration_s` to make it switch itself off).
 
+**Fix-aware.** `bad-deploy`, `db-pool-exhausted` and `workers-stall` are bugs in `shop/`, so
+they can also end the way a real incident does: someone merges a fix to `main`, the VM deploys it
+(below), and once the shop has been healthy for 60 s (no 5xx, checkout p95 under 2 s, plus a
+free pool or a moving queue) the fault ends as **resolved**. The panel shows the commit that fixed
+it. Then the deployer reverts that fix on `main` and deploys the revert, so the next run breaks
+the same way; the causes have stopped by then, so the restored bug lies dormant. Stop still works
+as before. `payments-slow` and `novel-disk-full` have no code fix and only end with Stop.
+
 **Control panel.** The admin service serves a page at `/panel`: one card per fault (what
 breaks, what it pages, Start/Stop, how long it has been running) and the recent deploys.
 
@@ -169,6 +177,16 @@ An import of the first six documents took about 7 minutes. Reload well before a 
 and tell B each time.
 
 ## On the cloud VM
+
+**Deploys: `main` is what runs.** `tools/vm-autodeploy.py` runs every 20 s (systemd timer
+`tinkercart-autodeploy`, installed once with `tools/vm-autodeploy-install.sh` in
+`~/tinkercart/world`, a checkout of this repository). When `main` moves it resets to it, runs
+`docker compose up -d --build`, and records one deploy per shop service whose code changed
+(`GET /deploys`, with the commit). A merge is live about a minute later; nobody copies files to
+the VM any more. Logs: `journalctl -u tinkercart-autodeploy -f`. After a fix resolves a fault it
+also pushes the revert, which needs `TINKERCART_GITHUB_TOKEN` in the VM's `.env` (fine-grained,
+this repository only, Contents: read and write). Without it the panel says the fix is still live
+and the revert waits until the token is added.
 
 The world runs on the Compute Engine VM `tinkercart-world` (`asia-south1-a`). From a laptop,
 open a tunnel and browse to http://localhost:3000:

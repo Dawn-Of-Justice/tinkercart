@@ -186,3 +186,23 @@ gcloud logging read 'logName="projects/hackathon-510415/logs/gcplogs-docker-driv
 
 Nothing else on Nova's side has to change: alerts, the webhook, signals and `/faults` are as
 they were.
+
+### Fix-aware faults and auto-deploy, 2026-12-06 (late)
+
+- **`main` deploys itself.** The VM pulls tinkercart `main` every 20 s and redeploys
+  (`tools/vm-autodeploy.py`), recording each shop deploy in `GET /deploys` with its commit. So a
+  fix PR that Nova opens and an engineer merges is live about a minute later.
+- **A deployed fix ends the fault.** For `bad-deploy`, `db-pool-exhausted` and `workers-stall`, if
+  the shop stays healthy for 60 s after a deploy, the fault ends as resolved: alerts resolve as
+  after Stop, and `GET /faults` gives `last: {outcome: "resolved", commit, subject, at, restore}`
+  (and `fixable: true`). Tested today with bad-deploy: fix merged 15:36:26, deployed as v45,
+  resolved 15:38:11.
+- **Then the fix is reverted** on `main` by tinkercart-bot ("Revert \"...\""), and deployed, so
+  the next run breaks the same way. You will see those reverts in the repository and in
+  `/deploys`; Nova's fixer will find the bug again next time, which is the point.
+- **workers-stall changed a little:** the provider's maintenance lasts 3 minutes; the workers stay
+  asleep afterwards because they obeyed `Retry-After: 3600`. A fix that caps the wait, once
+  deployed (which recreates the workers), resolves it.
+- **For Nova:** nothing required. Useful: after an engineer merges Nova's PR, Nova can follow up
+  from `GET /faults` (`last.outcome == "resolved"`, `last.commit`) or simply from the resolved
+  alert.
