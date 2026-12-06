@@ -47,16 +47,18 @@ docker compose logs -f checkout-api
 | `db-pool-exhausted` | a runaway "support export" query holds all of checkout's database connections; orders wait, then 504. On stop the query is cancelled | `CheckoutTimeoutsHigh` | `DbPoolSaturated` |
 | `novel-disk-full` | orders-db's disk fills in ~20 s; every write fails (500). Nothing in the corpus covers it, on purpose | `CheckoutErrorsHigh` | `DiskSpaceLow` |
 
-Each fault pages exactly once.
+Each fault pages exactly once. Like a real incident, a fault keeps going until someone stops it
+(a start through the token API may still pass `duration_s` to make it switch itself off).
 
 **Control panel.** The admin service serves a page at `/panel`: one card per fault (what
-breaks, what it pages, a duration, Start/Stop, a countdown while live) and the recent deploys.
+breaks, what it pages, Start/Stop, how long it has been running) and the recent deploys.
 
-- **Public, no token:** **http://34.47.168.250/panel** (the hackathon prototype link; a reserved
-  IP, port 80 opened by the firewall rule `allow-tinkercart-panel`). This listener (8082 in the
-  container) only lists, starts and stops faults and lists deploys, one fault at a time (each
-  switches itself off after the chosen time, up to 1 hour). Every start really pages the on-call
-  engineer through Nova.
+- **Public, no token:** **https://tinkercart-fault-panel-689415686498.asia-south1.run.app/panel**
+  (the hackathon prototype link: Cloud Run service `tinkercart-fault-panel`, code in
+  `tools/panel-proxy/`, forwarding over the VPC), also at http://34.47.168.250/panel (reserved IP,
+  firewall rule `allow-tinkercart-panel`). This listener (8082 in the container) only lists,
+  starts and stops faults and lists deploys, one fault at a time; a fault runs until someone
+  presses Stop. Every start really pages the on-call engineer through Nova.
 - **Private, with `WORLD_TOKEN`:** the full admin API on 8081, bound to `127.0.0.1` and to the
   internal `10.160.0.2` (for Nova's `GET /deploys`). Locally, through a tunnel:
 
@@ -74,7 +76,7 @@ Or use the admin API directly:
 TOKEN=$(grep ^WORLD_TOKEN= .env | cut -d= -f2)
 curl -s -H "X-World-Token: $TOKEN" localhost:8081/faults
 curl -s -X POST -H "X-World-Token: $TOKEN" -H 'Content-Type: application/json' \
-     -d '{"duration_s":600}' localhost:8081/faults/workers-stall/start
+     -d '{}' localhost:8081/faults/workers-stall/start        # runs until stopped
 curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/stop
 ```
 

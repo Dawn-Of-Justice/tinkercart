@@ -132,9 +132,9 @@
       <h2>Break the shop on purpose, then watch Nova handle it</h2>
       <p>Each card below is one fault you can switch on in the TinkerCart shop. Starting a fault makes the real services misbehave;
         Grafana notices within about 45 seconds, pages Nova, and Nova pages the on-call engineer.
-        Stopping a fault puts the shop back to normal; the alert clears about a minute later.</p>
-      <p>One fault runs at a time, and it switches itself off when its time runs out.
-        If someone else's fault is running, wait for it to finish or stop it first.</p>
+        Like a real incident, a fault keeps going until someone presses Stop; then the shop recovers
+        and the alert clears about a minute later.</p>
+      <p>One fault runs at a time. If someone else's fault is running, stop it first.</p>
       <div class="legend">
         <span><span class="chip page">page</span> wakes someone up</span>
         <span><span class="chip ticket">ticket</span> context only, no page</span>
@@ -142,7 +142,7 @@
       </div>
     </div>
     <div class="warn"><b>⚠ This is live.</b>Starting a fault really breaks the TinkerCart shop and really
-      pages the on-call engineer through Nova. Please stop your fault when you're done.</div>
+      pages the on-call engineer through Nova. It keeps going until you press Stop, so please stop it when you're done.</div>
   </div>
 
   <div class="grid" id="grid"></div>
@@ -204,7 +204,6 @@ const FAULTS = [
     what: "orders-db's disk fills in about 20 s and every write fails (500). Nothing in the runbooks or past incidents covers it.",
     page: ['CheckoutErrorsHigh'], tickets: ['DiskSpaceLow'], tags: ['no precedent'] },
 ];
-const DURATIONS = [[120, '2 min'], [300, '5 min'], [600, '10 min'], [900, '15 min'], [1800, '30 min'], [3600, '1 hour']];
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -242,9 +241,9 @@ $('tokenForm').addEventListener('submit', (e) => {
 $('changeToken').addEventListener('click', () => askToken());
 
 let confirmResolve = null;
-function confirmStart(f, label) {
-  $('confirmTitle').textContent = `Start ${f.title.toLowerCase()} for ${label}?`;
-  $('confirmText').textContent = `The shop starts failing now; in about 45 seconds Grafana raises ${f.page.join(', ')} and Nova pages the on-call engineer. It stops by itself after ${label}.`;
+function confirmStart(f) {
+  $('confirmTitle').textContent = `Start ${f.title.toLowerCase()}?`;
+  $('confirmText').textContent = `The shop starts failing now; in about 45 seconds Grafana raises ${f.page.join(', ')} and Nova pages the on-call engineer. It keeps failing until someone presses Stop.`;
   $('confirmYes').style.background = f.accent;
   $('confirmVeil').classList.add('open');
   return new Promise((r) => { confirmResolve = r; });
@@ -282,21 +281,18 @@ function buildCards() {
     body.append(head, what, r1, r2, r3);
 
     const foot = el('div', 'foot');
-    const sel = el('select'); sel.setAttribute('aria-label', 'How long');
-    DURATIONS.forEach(([s, l]) => { const o = el('option', null, l); o.value = s; if (s === 300) o.selected = true; sel.append(o); });
-    const count = el('span', 'count');
+    const count = el('span', 'count', 'Not running');
     const btn = el('button', 'act start', 'Start'); btn.type = 'button';
-    btn.onclick = () => toggle(f, sel, btn);
-    foot.append(sel, count, btn);
+    btn.onclick = () => toggle(f, btn);
+    foot.append(count, btn);
 
-    const progress = el('div', 'progress'); progress.style.width = '0';
-    card.append(body, foot, progress);
-    card._ui = { badge, sel, count, btn, progress };
+    card.append(body, foot);
+    card._ui = { badge, count, btn };
     grid.append(card);
   }
 }
 
-async function toggle(f, sel, btn) {
+async function toggle(f, btn) {
   const s = state[f.name];
   btn.disabled = true;
   try {
@@ -304,12 +300,8 @@ async function toggle(f, sel, btn) {
       await api(`/faults/${f.name}/stop`, { method: 'POST' });
       toast(`${f.title} stopped. Alerts clear in about a minute.`);
     } else {
-      const label = sel.options[sel.selectedIndex].textContent;
-      if (!(await confirmStart(f, label))) return;
-      const duration = Number(sel.value);
-      await api(`/faults/${f.name}/start`, { method: 'POST', body: JSON.stringify({ duration_s: duration }) });
-      state[f.name] = { ...(state[f.name] || {}), total: duration };
-      localStorage.setItem('total:' + f.name, String(duration));
+      if (!(await confirmStart(f))) return;
+      await api(`/faults/${f.name}/start`, { method: 'POST', body: '{}' });
       toast(`${f.title} started. Expect the page in about 45 s.`);
     }
     await refresh();
@@ -318,23 +310,21 @@ async function toggle(f, sel, btn) {
   } finally { btn.disabled = false; }
 }
 
-function fmt(sec) { const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, '0')}`; }
+function fmt(sec) { const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60; const mm = h ? String(m).padStart(2, '0') : m; return `${h ? h + ':' : ''}${mm}:${String(s).padStart(2, '0')}`; }
 
 function render() {
   const now = Date.now();
   for (const f of FAULTS) {
     const card = $('card-' + f.name); const ui = card._ui; const s = state[f.name] || {};
-    const left = s.active && s.ends_at ? Math.max(0, Math.round((Date.parse(s.ends_at) - now) / 1000)) : 0;
-    const live = s.active && left > 0;
+    const live = !!s.active;
+    const since = live && s.started_at ? Math.max(0, Math.round((now - Date.parse(s.started_at)) / 1000)) : null;
     card.classList.toggle('live', live);
     ui.badge.textContent = live ? '● LIVE' : 'OFF';
-    ui.sel.hidden = live;
     ui.btn.textContent = live ? 'Stop' : 'Start';
     ui.btn.className = 'act ' + (live ? 'stop' : 'start');
     ui.count.innerHTML = '';
-    if (live) { ui.count.append('Ends in '); ui.count.append(el('b', null, fmt(left))); }
-    const total = s.total || Number(localStorage.getItem('total:' + f.name)) || left;
-    ui.progress.style.width = live && total ? `${Math.min(100, (left / total) * 100)}%` : '0';
+    if (live && since !== null) { ui.count.append('Running for '); ui.count.append(el('b', null, fmt(since))); }
+    else ui.count.textContent = live ? 'Running' : 'Not running';
   }
 }
 
@@ -361,7 +351,7 @@ async function refresh() {
   if ($('tokenVeil').classList.contains('open')) return;   // waiting for a token
   try {
     const list = await api('/faults');
-    for (const f of list) state[f.name] = { ...(state[f.name] || {}), active: f.active, ends_at: f.ends_at };
+    for (const f of list) state[f.name] = { active: f.active, started_at: f.started_at };
     const n = list.filter((f) => f.active).length;
     setStatus(true, n ? `${n} fault${n > 1 ? 's' : ''} live` : 'Connected · shop healthy');
     render();

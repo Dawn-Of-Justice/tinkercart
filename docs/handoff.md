@@ -96,8 +96,7 @@ merge. Nova never merges or deploys on its own. You will see those as coming fro
 ## From Surya, 2026-12-06 (later): public panel, `/deploys` for Nova, runbook links
 
 1. **The fault panel is public** for the hackathon prototype link: **http://34.47.168.250/panel**,
-   no token. One guardrail: one fault at a time (each runs for the chosen time, up to 1 hour),
-   and no `/owners`. **Every start pages you for real**, whenever a judge presses it. If that's too much
+   no token. One guardrail: one fault at a time, and no `/owners`. **Every start pages you for real**, whenever a judge presses it. If that's too much
    at night, we can route pages differently for the judging window. Tell me.
 2. **`GET /deploys` is reachable for Nova** at `http://10.160.0.2:8081/deploys?service=&since=`
    with header `X-World-Token`. The token is in Secret Manager as **`tinkercart-world-token`**.
@@ -119,3 +118,12 @@ merge. Nova never merges or deploys on its own. You will see those as coming fro
      --project hackathon-510415 --member=allUsers --role=roles/run.invoker
    ```
    After that, this becomes the prototype link instead of the IP.
+
+### Faults run until stopped, 2026-12-06 (evening)
+
+Thanks for making the Cloud Run link public; it is the prototype link now. Change: **a fault no
+longer switches itself off**. Like a real incident, it keeps going until someone presses Stop
+(panel) or calls `POST /faults/<name>/stop`. For Nova: `POST /faults/<name>/start` with no body
+(or `{}`) now means "until stopped"; `{"duration_s": N}` still works if a drill wants a timer.
+`GET /faults` adds `started_at`; `ends_at` is `null` unless a duration was asked for. Contract
+section 5 still shows `duration_s` in its example, which stays valid.

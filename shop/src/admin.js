@@ -1,6 +1,6 @@
 // World admin API (contract section 5), port 8081, header X-World-Token.
-//   GET  /faults                  which faults exist and which are on
-//   POST /faults/<name>/start     {"duration_s": 600}
+//   GET  /faults                  which faults exist, which are on, since when
+//   POST /faults/<name>/start     runs until stopped; optional {"duration_s": 600} switches it off by itself
 //   POST /faults/<name>/stop
 //   GET  /owners                  who owns each service
 //   GET  /deploys?service=&since=  release history, oldest first; bad-deploy adds to it
@@ -19,7 +19,6 @@ const PORT = 8081;
 const PUBLIC_PORT = Number(process.env.PUBLIC_PORT || 8082);
 
 const TOKEN = process.env.WORLD_TOKEN;
-const DEFAULT_DURATION_S = 900;
 const MAX_DURATION_S = 3600;
 const redis = new Redis(REDIS_URL);
 
@@ -65,14 +64,24 @@ routes.get('/deploys', async (req, res) => {
   res.json(list);
 });
 
+// A fault runs until someone stops it, like a real incident. Only a start that asked for
+// duration_s has an end time (TTL); ttl -1 means "on, no end".
 routes.get('/faults', async (_req, res) => {
-  const ttls = await Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f))));
-  res.json(FAULTS.map((name, i) => ({
-    name,
-    active: ttls[i] > 0,
-    implemented: IMPLEMENTED.has(name),
-    ends_at: ttls[i] > 0 ? new Date(Date.now() + ttls[i] * 1000).toISOString() : null,
-  })));
+  const [values, ttls] = await Promise.all([
+    redis.mget(FAULTS.map(faultKey)),
+    Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f)))),
+  ]);
+  res.json(FAULTS.map((name, i) => {
+    let startedAt = null;
+    try { startedAt = values[i] ? JSON.parse(values[i]).started_at || null : null; } catch { /* old value */ }
+    return {
+      name,
+      active: values[i] !== null,
+      implemented: IMPLEMENTED.has(name),
+      started_at: startedAt,
+      ends_at: ttls[i] > 0 ? new Date(Date.now() + ttls[i] * 1000).toISOString() : null,
+    };
+  }));
 });
 
 function checkName(req, res) {
@@ -88,15 +97,20 @@ routes.post('/faults/:name/start', async (req, res) => {
   const name = checkName(req, res);
   if (!name) return;
   if (!IMPLEMENTED.has(name)) return res.status(501).json({ ok: false, error: `${name} is not built yet` });
-  const requested = Number(req.body?.duration_s ?? DEFAULT_DURATION_S);
-  const duration = Math.max(1, Math.min(MAX_DURATION_S, Number.isFinite(requested) ? Math.round(requested) : DEFAULT_DURATION_S));
+  const requested = req.body?.duration_s === undefined ? null : Number(req.body.duration_s);
+  const duration = Number.isFinite(requested) && requested > 0 ? Math.min(MAX_DURATION_S, Math.round(requested)) : null;
   if (req.app.locals.public === true) {
     const others = (await Promise.all(FAULTS.map(async (f) => (f !== name && (await redis.exists(faultKey(f)))) ? f : null))).filter(Boolean);
     if (others.length) return res.status(409).json({ ok: false, error: `${others[0]} is already running: one fault at a time. Stop it first.` });
   }
-  const wasActive = (await redis.exists(faultKey(name))) === 1;
-  await redis.set(faultKey(name), JSON.stringify({ started_at: new Date().toISOString() }), 'EX', duration);
-  log(`fault ${name} started for ${duration}s`);
+  const old = await redis.get(faultKey(name));
+  const wasActive = old !== null;
+  let startedAt = new Date().toISOString();
+  try { if (old) startedAt = JSON.parse(old).started_at || startedAt; } catch { /* old value */ }
+  const value = JSON.stringify({ started_at: startedAt });
+  if (duration) await redis.set(faultKey(name), value, 'EX', duration);
+  else await redis.set(faultKey(name), value);
+  log(`fault ${name} started${duration ? ` for ${duration}s` : ', runs until stopped'}`);
   if (name === 'bad-deploy' && !wasActive) {
     const dep = await recordBadDeploy(redis);
     log(`deploy ${dep.id} by ${dep.author}: ${dep.summary}`);
