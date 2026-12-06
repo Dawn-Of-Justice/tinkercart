@@ -77,6 +77,10 @@
   button:disabled { opacity: 0.5; cursor: default; }
   .count { font-variant-numeric: tabular-nums; font-size: 13.5px; color: var(--muted); }
   .count b { color: var(--ink); font-size: 15px; }
+  .last { margin-top: 10px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; background: #F1EFEA; color: #5A5245; }
+  .last.ok { background: #E7F6EC; color: #1E6B3A; }
+  .last.warn { background: #FFF6E9; color: #7A4A0B; }
+  .last code { font-size: 11.5px; }
   .progress { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width 1s linear; }
 
   section.deploys { margin-top: 26px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; }
@@ -132,8 +136,11 @@
       <h2>Break the shop on purpose, then watch Nova handle it</h2>
       <p>Each card below is one fault you can switch on in the TinkerCart shop. Starting a fault makes the real services misbehave;
         Grafana notices within about 45 seconds, pages Nova, and Nova pages the on-call engineer.
-        Like a real incident, a fault keeps going until someone presses Stop; then the shop recovers
-        and the alert clears about a minute later.</p>
+        Like a real incident, a fault keeps going until someone presses Stop, or, for the three
+        <b>fixable</b> faults, until a code fix is merged to
+        <a href="https://github.com/Dawn-Of-Justice/tinkercart" target="_blank" rel="noopener">tinkercart</a> main:
+        it deploys within about a minute, and once the shop has been healthy for a minute the fault
+        ends as resolved. The fix is then reverted, so the next run breaks the same way.</p>
       <p>One fault runs at a time. If someone else's fault is running, stop it first.</p>
       <div class="legend">
         <span><span class="chip page">page</span> wakes someone up</span>
@@ -142,13 +149,13 @@
       </div>
     </div>
     <div class="warn"><b>⚠ This is live.</b>Starting a fault really breaks the TinkerCart shop and really
-      pages the on-call engineer through Nova. It keeps going until you press Stop, so please stop it when you're done.</div>
+      pages the on-call engineer through Nova. It keeps going until you press Stop (or a fix is deployed), so please stop it when you're done.</div>
   </div>
 
   <div class="grid" id="grid"></div>
 
   <section class="deploys">
-    <h3>Recent deploys <span class="muted" style="font-weight:400">· <code>bad-deploy</code> adds a release here, and a rollback when stopped</span></h3>
+    <h3>Recent deploys <span class="muted" style="font-weight:400">· merges to main deploy by themselves; <code>bad-deploy</code> adds a release, and a rollback when stopped</span></h3>
     <table><thead><tr><th>When</th><th>Service</th><th>Version</th><th>By</th><th>Change</th></tr></thead>
       <tbody id="deploys"><tr><td colspan="5" class="muted">Loading…</td></tr></tbody></table>
   </section>
@@ -189,22 +196,23 @@ const ICONS = {
 // One entry per fault, in the order they make sense to demo. Colours keep them apart at a glance.
 const FAULTS = [
   { name: 'workers-stall', title: 'Workers stall', icon: 'pause', accent: '#D97706', tint: '#FEF3E2', kind: 'timeouts',
-    what: 'Order workers hang silently. The queue grows and checkout starts timing out (504). Fix: restart the workers.',
-    page: ['CheckoutTimeoutsHigh'], tickets: ['WorkersNotProcessing', 'OrderQueueBacklog'], tags: ['look-alike'] },
+    what: 'The payment provider goes into maintenance for 3 minutes and says "retry in an hour". The workers obey and sleep, so the queue grows and checkout times out (504) long after the provider is back.',
+    page: ['CheckoutTimeoutsHigh'], tickets: ['WorkersNotProcessing', 'OrderQueueBacklog'], tags: ['look-alike', 'fixable'] },
   { name: 'payments-slow', title: 'Payments slow', icon: 'clock', accent: '#7C3AED', tint: '#F1EBFE', kind: 'timeouts',
-    what: 'The payment provider takes about 5 s per charge. Same symptoms as a worker stall, opposite fix: do not restart.',
+    what: 'The payment provider takes about 5 s per charge. Same symptoms as a worker stall, opposite fix: do not restart. Nothing to fix in the code.',
     page: ['CheckoutTimeoutsHigh'], tickets: ['PaymentsLatencyHigh', 'OrderQueueBacklog'], tags: ['look-alike'] },
   { name: 'bad-deploy', title: 'Bad deploy', icon: 'rocket', accent: '#E11D48', tint: '#FDE9EE', kind: 'errors',
-    what: 'Ships a new checkout-api release with a bug: about 30% of orders fail at once with a TypeError (500). Stopping records a rollback.',
-    page: ['CheckoutErrorsHigh'], tickets: [], tags: ['writes deploy history'] },
+    what: 'Ships a new checkout-api release whose pricing code crashes for regions it does not cover yet: about 30% of orders fail at once with a TypeError (500). Stopping records a rollback.',
+    page: ['CheckoutErrorsHigh'], tickets: [], tags: ['writes deploy history', 'fixable'] },
   { name: 'db-pool-exhausted', title: 'DB pool exhausted', icon: 'db', accent: '#2563EB', tint: '#E8F0FE', kind: 'timeouts',
-    what: 'A runaway "support export" query holds every database connection. Orders wait, then 504. Stopping cancels the query.',
-    page: ['CheckoutTimeoutsHigh'], tickets: ['DbPoolSaturated'], tags: [] },
+    what: 'The support dashboard keeps asking for a heavy export that holds every checkout database connection. Orders wait, then 504. Stopping cancels the export.',
+    page: ['CheckoutTimeoutsHigh'], tickets: ['DbPoolSaturated'], tags: ['fixable'] },
   { name: 'novel-disk-full', title: 'Disk full (novel)', icon: 'disk', accent: '#0F766E', tint: '#E3F4F1', kind: 'errors',
-    what: "orders-db's disk fills in about 20 s and every write fails (500). Nothing in the runbooks or past incidents covers it.",
+    what: "A backup fills orders-db's disk in about 20 s and every new order fails (500). Nothing in the runbooks or past incidents covers it.",
     page: ['CheckoutErrorsHigh'], tickets: ['DiskSpaceLow'], tags: ['no precedent'] },
 ];
 
+const FAULTS_FIXABLE = new Set(FAULTS.filter((f) => f.tags.includes('fixable')).map((f) => f.name));
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 let token = localStorage.getItem('worldToken') || '';
@@ -243,7 +251,7 @@ $('changeToken').addEventListener('click', () => askToken());
 let confirmResolve = null;
 function confirmStart(f) {
   $('confirmTitle').textContent = `Start ${f.title.toLowerCase()}?`;
-  $('confirmText').textContent = `The shop starts failing now; in about 45 seconds Grafana raises ${f.page.join(', ')} and Nova pages the on-call engineer. It keeps failing until someone presses Stop.`;
+  $('confirmText').textContent = `The shop starts failing now; in about 45 seconds Grafana raises ${f.page.join(', ')} and Nova pages the on-call engineer. It keeps failing until someone presses Stop${FAULTS_FIXABLE.has(f.name) ? ' or a code fix is deployed' : ''}.`;
   $('confirmYes').style.background = f.accent;
   $('confirmVeil').classList.add('open');
   return new Promise((r) => { confirmResolve = r; });
@@ -278,7 +286,8 @@ function buildCards() {
     const r3 = el('div', 'row'); r3.append(el('span', 'k', 'Type'));
     r3.append(el('span', 'tag kind', f.kind === 'timeouts' ? 'slow → 504 timeouts' : 'fast → 500 errors'));
     f.tags.forEach((t) => r3.append(el('span', 'tag', t)));
-    body.append(head, what, r1, r2, r3);
+    const last = el('div', 'last'); last.hidden = true;
+    body.append(head, what, r1, r2, r3, last);
 
     const foot = el('div', 'foot');
     const count = el('span', 'count', 'Not running');
@@ -287,7 +296,7 @@ function buildCards() {
     foot.append(count, btn);
 
     card.append(body, foot);
-    card._ui = { badge, count, btn };
+    card._ui = { badge, count, btn, last };
     grid.append(card);
   }
 }
@@ -325,6 +334,33 @@ function render() {
     ui.count.innerHTML = '';
     if (live && since !== null) { ui.count.append('Running for '); ui.count.append(el('b', null, fmt(since))); }
     else ui.count.textContent = live ? 'Running' : 'Not running';
+    renderLast(ui.last, live ? null : s.last);
+  }
+}
+
+const RESTORE = {
+  pending: ['', 'restoring the bug for the next run…'],
+  done: ['ok', 'bug restored for the next run'],
+  'nothing-to-revert': ['', 'no shop code to revert'],
+  'needs-token': ['warn', 'fix is still live: the next run will not break until it is reverted (the VM needs a GitHub token)'],
+  failed: ['warn', 'reverting the fix failed: the next run may not break'],
+};
+function ago(iso) { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; }
+function renderLast(box, last) {
+  box.innerHTML = '';
+  if (!last || !last.outcome) { box.hidden = true; return; }
+  box.hidden = false;
+  if (last.outcome === 'resolved') {
+    const [cls, text] = RESTORE[last.restore] || ['', ''];
+    box.className = 'last ' + (cls === 'warn' ? 'warn' : 'ok');
+    box.append('✓ Last run resolved by a fix ');
+    if (last.commit) { const a = el('a'); a.href = `https://github.com/Dawn-Of-Justice/tinkercart/commit/${last.commit}`; a.target = '_blank'; a.rel = 'noopener'; a.append(el('code', null, last.commit.slice(0, 7))); box.append(a); }
+    if (last.subject) box.append(` "${last.subject}"`);
+    box.append(` · ${ago(last.at)}`);
+    if (text) { box.append(el('br')); box.append(text); }
+  } else {
+    box.className = 'last';
+    box.textContent = `Last run stopped by hand · ${ago(last.at)}`;
   }
 }
 
@@ -341,6 +377,7 @@ async function loadDeploys() {
     const tr = el('tr', lastDeployIds && !lastDeployIds.has(d.id) ? 'new' : '');
     tr.append(el('td', 'muted', when(d.at)), el('td', null, d.service));
     const v = el('td'); v.append(el('code', null, d.version)); if (d.rollback_of) v.append(el('span', 'muted', ' (rollback)'));
+    if (d.commit) { const a = el('a', 'muted'); a.href = `https://github.com/Dawn-Of-Justice/tinkercart/commit/${d.commit}`; a.target = '_blank'; a.rel = 'noopener'; a.textContent = ' ' + d.commit.slice(0, 7); v.append(a); }
     tr.append(v, el('td', null, d.author), el('td', null, d.summary));
     tbody.append(tr);
   }
@@ -351,7 +388,7 @@ async function refresh() {
   if ($('tokenVeil').classList.contains('open')) return;   // waiting for a token
   try {
     const list = await api('/faults');
-    for (const f of list) state[f.name] = { active: f.active, started_at: f.started_at };
+    for (const f of list) state[f.name] = { active: f.active, started_at: f.started_at, last: f.last };
     const n = list.filter((f) => f.active).length;
     setStatus(true, n ? `${n} fault${n > 1 ? 's' : ''} live` : 'Connected · shop healthy');
     render();

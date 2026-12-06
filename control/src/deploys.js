@@ -41,6 +41,24 @@ export async function currentVersion(redis, service) {
   return mine.length ? mine[mine.length - 1].version : 'v1';
 }
 
+// A real deploy of new code (tools/vm-autodeploy.py, after a merge to main).
+export async function recordDeploy(redis, { service, author, summary, commit }) {
+  const all = await allDeploys(redis);
+  const top = Math.max(0, ...all.filter((d) => d.service === service).map((d) => versionNumber(d.version)));
+  const version = `v${top + 1}`;
+  const rec = {
+    id: `dep-${service}-${version}`,
+    service,
+    version,
+    at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+    author: author || 'unknown',
+    summary: summary || 'deploy',
+    ...(commit ? { commit } : {}),
+  };
+  await redis.rpush(DEPLOYS_KEY, JSON.stringify(rec));
+  return rec;
+}
+
 // bad-deploy start: ship the next version of checkout-api.
 export async function recordBadDeploy(redis) {
   const all = await allDeploys(redis);

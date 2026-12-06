@@ -12,6 +12,12 @@
 //   payments-slow      (provider.js only)
 //   novel-disk-full    a backup file grows on orders-db's volume until the disk is full;
 //                      stop deletes it. Only on a small volume (DISK_FILL_MAX_BYTES).
+//
+// Fix-aware: the first three are bugs in shop/. If new code is deployed while one runs (a merge
+// to main, tools/vm-autodeploy.py) and the shop then stays healthy for HEALTHY_FOR_S, the fix
+// worked: the fault ends as "resolved" (fault:last:<name>), and the fix's commits are queued in
+// demo:reverts so the deployer reverts them and the next run breaks again. The causes stop when
+// the fault ends, so the restored bug lies dormant until then.
 // No ports: it needs the Docker socket, so nothing can reach it from outside.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -19,7 +25,7 @@ import path from 'node:path';
 import Redis from 'ioredis';
 import pg from 'pg';
 import { REDIS_URL, DATABASE_URL, log, sleep } from './common.js';
-import { FAULTS, faultKey } from './faults.js';
+import { FAULTS, FIXABLE, faultKey, lastKey, runKey, DEPLOY_COMMIT, DEPLOY_SUBJECT, REVERTS } from './faults.js';
 import { currentVersion } from './deploys.js';
 
 const CHECKOUT_URL = process.env.CHECKOUT_URL || 'http://checkout-api:8080';
@@ -30,6 +36,8 @@ const DISK_DIR = process.env.DISK_FILL_DIR || '/pgvol';
 const DISK_FILL_MAX_BYTES = Number(process.env.DISK_FILL_MAX_BYTES || 8 * 1024 ** 3);
 const BACKUP_FILE = path.join(DISK_DIR, 'backups', 'orders-full.dump');
 const EXPORT_TAG = 'support export: orders_by_region';
+const PROMETHEUS_URL = process.env.PROMETHEUS_URL || 'http://prometheus:9090';
+const HEALTHY_FOR_S = Number(process.env.HEALTHY_FOR_S || 60);
 
 const redis = new Redis(REDIS_URL);
 
@@ -41,8 +49,57 @@ async function syncRelease(badDeployOn) {
   if (now.release !== version || now.pricing_rules_client !== pricing) {
     await redis.hset('config:checkout-api', { release: version, pricing_rules_client: pricing });
     log(`config:checkout-api release=${version} pricing_rules_client=${pricing}`);
-    restartContainer(CHECKOUT_CONTAINER); // a deploy (or rollback) recreates checkout-api
+    // Switching the pricing client is a release of checkout-api: it is recreated. A new version
+    // label alone (a code deploy already restarted it) needs no restart.
+    if (now.pricing_rules_client !== pricing) restartContainer(CHECKOUT_CONTAINER);
   }
+}
+
+// ---- fix-aware: is the shop healthy again after a deploy? ----
+async function promValue(query) {
+  try {
+    const r = await fetch(`${PROMETHEUS_URL}/api/v1/query?query=${encodeURIComponent(query)}`, { signal: AbortSignal.timeout(4000) });
+    const v = (await r.json()).data?.result?.[0]?.value?.[1];
+    return v === undefined || v === 'NaN' ? null : Number(v);
+  } catch { return null; }
+}
+const ORDERS = 'service="checkout-api",route="/orders"';
+async function healthy(fault) {
+  const [rps, errors, p95] = await Promise.all([
+    promValue(`sum(rate(http_requests_total{${ORDERS}}[30s]))`),
+    promValue(`(sum(rate(http_requests_total{${ORDERS},status=~"5.."}[30s])) or vector(0)) / sum(rate(http_requests_total{${ORDERS}}[30s]))`),
+    promValue(`histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{${ORDERS}}[30s])))`),
+  ]);
+  if (!(rps > 0.5) || errors === null || errors > 0.02 || p95 === null || p95 > 2) return false;
+  if (fault === 'db-pool-exhausted') {
+    const pool = await promValue('max(db_pool_in_use{service="orders-db"} / db_pool_size{service="orders-db"})');
+    return pool !== null && pool < 0.9;
+  }
+  if (fault === 'workers-stall') {
+    const [jobs, queue] = await Promise.all([
+      promValue('sum(rate(worker_jobs_processed_total{service="order-workers"}[30s]))'),
+      promValue('sum(queue_depth{service="order-queue"})'),
+    ]);
+    return jobs > 0.5 && queue !== null && queue < 50;
+  }
+  return true;
+}
+
+const healthySince = {};   // fault -> ms when it became healthy after a deploy
+const resolved = new Set(); // ended by a fix, not by Stop
+async function checkFixed(fault) {
+  const [deployed, run] = await Promise.all([redis.get(DEPLOY_COMMIT), redis.hgetall(runKey(fault))]);
+  if (!deployed || !run.commit || deployed === run.commit) { delete healthySince[fault]; return; }
+  if (!(await healthy(fault))) { delete healthySince[fault]; return; }
+  healthySince[fault] ??= Date.now();
+  if (Date.now() - healthySince[fault] < HEALTHY_FOR_S * 1000) return;
+  delete healthySince[fault];
+  const subject = (await redis.get(DEPLOY_SUBJECT)) || '';
+  resolved.add(fault);
+  await redis.hset(lastKey(fault), { outcome: 'resolved', at: new Date().toISOString(), commit: deployed, subject, restore: 'pending' });
+  await redis.rpush(REVERTS, JSON.stringify({ fault, from: run.commit, to: deployed }));
+  await redis.del(faultKey(fault));
+  log(`${fault}: resolved by deploy ${deployed.slice(0, 7)} "${subject}" (healthy for ${HEALTHY_FOR_S}s); fix queued for revert`);
 }
 
 // ---- db-pool-exhausted: the support dashboard's export ----
@@ -126,6 +183,16 @@ for (;;) {
     const started = (f) => on[f] && (!before[f] || firstRound);
     const stopped = (f) => !on[f] && before[f];
 
+    for (const f of FIXABLE) {
+      // After an agent restart (a deploy of control/), keep the commit the run started on.
+      if (started(f) && !(firstRound && (await redis.hexists(runKey(f), 'commit')))) {
+        await redis.hset(runKey(f), { commit: (await redis.get(DEPLOY_COMMIT)) || '' });
+        resolved.delete(f);
+      }
+      if (stopped(f)) await redis.del(runKey(f));
+      if (on[f] && tick % 5 === 0) await checkFixed(f);
+    }
+
     if (started('bad-deploy') || stopped('bad-deploy') || tick % 5 === 0) await syncRelease(on['bad-deploy']);
 
     if (started('db-pool-exhausted')) {
@@ -140,7 +207,8 @@ for (;;) {
       await cancelExport();
     }
 
-    if (stopped('workers-stall')) restartContainer(WORKERS_CONTAINER);
+    // Stop means on-call restarted the workers; after a fix the deploy already recreated them.
+    if (stopped('workers-stall') && !resolved.has('workers-stall')) restartContainer(WORKERS_CONTAINER);
 
     if (started('novel-disk-full')) fillDisk().catch((e) => log(`disk fill failed: ${e.message}`));
     if (stopped('novel-disk-full') || (firstRound && !on['novel-disk-full'])) await freeDisk();

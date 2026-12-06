@@ -4,6 +4,8 @@
 //   POST /faults/<name>/stop
 //   GET  /owners                  who owns each service
 //   GET  /deploys?service=&since=  release history, oldest first; bad-deploy adds to it
+//   POST /deploys                 (token only) record a deploy: {service, author, summary, commit}
+//                                 (tools/vm-autodeploy.py, after a merge to main)
 //   GET  /panel                   fault control panel (a page; no token to load it, its API calls send one)
 //
 // A second listener on PUBLIC_PORT (8082) serves the panel and the fault routes WITHOUT a token,
@@ -12,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import Redis from 'ioredis';
 import { REDIS_URL, log } from './common.js';
-import { FAULTS, IMPLEMENTED, faultKey } from './faults.js';
-import { allDeploys, recordBadDeploy, recordRollback } from './deploys.js';
+import { FAULTS, IMPLEMENTED, FIXABLE, faultKey, lastKey } from './faults.js';
+import { allDeploys, recordBadDeploy, recordDeploy, recordRollback } from './deploys.js';
 
 const PORT = 8081;
 const PUBLIC_PORT = Number(process.env.PUBLIC_PORT || 8082);
@@ -48,6 +50,13 @@ app.use((req, res, next) => {
   next();
 });
 app.get('/owners', (_req, res) => res.json(OWNERS));
+app.post('/deploys', async (req, res) => {
+  const { service, author, summary, commit } = req.body || {};
+  if (!OWNERS.some((o) => o.service === service)) return res.status(400).json({ ok: false, error: 'unknown service' });
+  const rec = await recordDeploy(redis, { service, author: String(author || '').slice(0, 60), summary: String(summary || '').slice(0, 200), commit: commit ? String(commit).slice(0, 40) : undefined });
+  log(`deploy ${rec.id} by ${rec.author}: ${rec.summary}`);
+  res.json(rec);
+});
 
 const routes = express.Router();
 
@@ -67,9 +76,10 @@ routes.get('/deploys', async (req, res) => {
 // A fault runs until someone stops it, like a real incident. Only a start that asked for
 // duration_s has an end time (TTL); ttl -1 means "on, no end".
 routes.get('/faults', async (_req, res) => {
-  const [values, ttls] = await Promise.all([
+  const [values, ttls, lasts] = await Promise.all([
     redis.mget(FAULTS.map(faultKey)),
     Promise.all(FAULTS.map((f) => redis.ttl(faultKey(f)))),
+    Promise.all(FAULTS.map((f) => redis.hgetall(lastKey(f)))),
   ]);
   res.json(FAULTS.map((name, i) => {
     let startedAt = null;
@@ -78,8 +88,11 @@ routes.get('/faults', async (_req, res) => {
       name,
       active: values[i] !== null,
       implemented: IMPLEMENTED.has(name),
+      fixable: FIXABLE.has(name),
       started_at: startedAt,
       ends_at: ttls[i] > 0 ? new Date(Date.now() + ttls[i] * 1000).toISOString() : null,
+      // How the last run ended: {outcome: stopped|resolved, at, commit, subject, restore}
+      last: Object.keys(lasts[i]).length ? lasts[i] : null,
     };
   }));
 });
@@ -110,6 +123,7 @@ routes.post('/faults/:name/start', async (req, res) => {
   const value = JSON.stringify({ started_at: startedAt });
   if (duration) await redis.set(faultKey(name), value, 'EX', duration);
   else await redis.set(faultKey(name), value);
+  if (!wasActive) await redis.del(lastKey(name));
   log(`fault ${name} started${duration ? ` for ${duration}s` : ', runs until stopped'}`);
   if (name === 'bad-deploy' && !wasActive) {
     const dep = await recordBadDeploy(redis);
@@ -123,6 +137,7 @@ routes.post('/faults/:name/stop', async (req, res) => {
   if (!name) return;
   const wasActive = (await redis.del(faultKey(name))) === 1;
   log(`fault ${name} stopped`);
+  if (wasActive) await redis.hset(lastKey(name), { outcome: 'stopped', at: new Date().toISOString() });
   if (name === 'bad-deploy' && wasActive) {
     const dep = await recordRollback(redis);
     if (dep) log(`deploy ${dep.id} by ${dep.author}: ${dep.summary}`);

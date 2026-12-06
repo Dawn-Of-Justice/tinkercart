@@ -9,18 +9,34 @@ export const IMPLEMENTED = new Set(FAULTS);
 
 export const faultKey = (name) => `fault:${name}`;
 
+// Faults whose root cause is a bug in shop/: they also end by themselves when a fix is deployed
+// (agent.js), and the fix is then reverted so the next run breaks again (tools/vm-autodeploy.py).
+export const FIXABLE = new Set(['bad-deploy', 'db-pool-exhausted', 'workers-stall']);
+export const lastKey = (name) => `fault:last:${name}`;   // hash: how the last run ended
+export const runKey = (name) => `fault:run:${name}`;     // hash: the deployed commit when it started
+export const DEPLOY_COMMIT = 'deploy:commit';           // set by the deployer after each deploy
+export const DEPLOY_SUBJECT = 'deploy:subject';
+export const REVERTS = 'demo:reverts';                  // fix ranges for the deployer to revert
+
 // Polls Redis once a second and answers isActive(name) from memory, so hot paths never wait.
 export function watchFaults(redis) {
   let active = new Set();
+  let started = {};
   async function poll() {
     try {
       const values = await redis.mget(FAULTS.map(faultKey));
       active = new Set(FAULTS.filter((_, i) => values[i] !== null));
+      started = {};
+      values.forEach((v, i) => { try { if (v) started[FAULTS[i]] = Date.parse(JSON.parse(v).started_at) || Date.now(); } catch { started[FAULTS[i]] = Date.now(); } });
     } catch {
       // Keep the last known state if Redis blips.
     }
   }
   poll();
   setInterval(poll, 1000).unref();
-  return { isActive: (name) => active.has(name) };
+  return {
+    isActive: (name) => active.has(name),
+    // Seconds since the fault started (0 if it is not on).
+    runningFor: (name) => (active.has(name) ? (Date.now() - (started[name] || Date.now())) / 1000 : 0),
+  };
 }

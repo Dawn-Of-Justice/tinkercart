@@ -4,7 +4,9 @@
 // (503 with Retry-After: 1). The faults change how the provider behaves, the way a real
 // provider's bad day would:
 //   payments-slow  every charge takes about 5 s
-//   workers-stall  the provider is in maintenance: 503 with Retry-After: 3600
+//   workers-stall  the provider is in maintenance for the first few minutes (MAINTENANCE_S):
+//                  503 with Retry-After: 3600. It is fine again after that, but workers that
+//                  obeyed the Retry-After are still asleep: that is the bug in shop/.
 import express from 'express';
 import Redis from 'ioredis';
 import { REDIS_URL, log, sleep } from './common.js';
@@ -13,6 +15,7 @@ import { watchFaults } from './faults.js';
 const PORT = 8095;
 const FAIL_RATE = Number(process.env.PAYMENTS_FAIL_RATE || 0.01);
 const UNAVAILABLE_RATE = Number(process.env.PAYMENTS_UNAVAILABLE_RATE || 0.003);
+const MAINTENANCE_S = Number(process.env.PROVIDER_MAINTENANCE_S || 180);
 const faults = watchFaults(new Redis(REDIS_URL));
 
 function gauss() {
@@ -30,7 +33,7 @@ const app = express();
 app.get('/healthz', (_req, res) => res.json({ ok: true }));
 app.post('/v1/charges', express.json(), async (req, res) => {
   const ref = req.body?.reference || 'unknown';
-  if (faults.isActive('workers-stall')) {
+  if (faults.isActive('workers-stall') && faults.runningFor('workers-stall') < MAINTENANCE_S) {
     await sleep(40 + Math.random() * 60);
     res.set('Retry-After', '3600').status(503).json({ error: { code: 'maintenance', message: 'scheduled maintenance: charges are paused' } });
     return;
