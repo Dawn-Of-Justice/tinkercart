@@ -1,7 +1,17 @@
-# world/
+# TinkerCart
 
-Person A's half: the TinkerCart shop, its monitoring, faults and written history.
-Brief: [../docs/person-a-world.md](../docs/person-a-world.md). Interfaces: [../docs/contract.md](../docs/contract.md).
+A small online shop built to break on purpose: a checkout API, an order queue, workers, a
+database and a payment provider, with Prometheus, Grafana, alert rules, five faults you can
+start and stop, and a written history of past incidents, runbooks and ownership.
+
+It is the environment [Nova](https://github.com/Dawn-Of-Justice/earshot-incident-response),
+an incident assistant, is built and demoed against: TinkerCart breaks, Grafana pages Nova, and
+Nova briefs the on-call engineer from TinkerCart's metrics and records. TinkerCart is
+fictional; any resemblance to a real company is accidental.
+
+Built by team TinkerBotics for the *Build with Google Gemini* hackathon. Until 6 Dec 2026 this
+lived in the `world/` folder of the Nova repository; its history came along.
+Brief: [docs/brief.md](docs/brief.md). Interfaces: [the contract](https://github.com/Dawn-Of-Justice/earshot-incident-response/blob/main/docs/contract.md) (in the Nova repository, shared by both).
 
 ## What runs
 

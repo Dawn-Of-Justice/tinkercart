@@ -1,0 +1,70 @@
+# Handoff: TinkerCart has its own repository (6 Dec 2026)
+
+From Salo (Nova side) to Surya. TinkerCart used to be the `world/` folder of
+[Dawn-Of-Justice/earshot-incident-response](https://github.com/Dawn-Of-Justice/earshot-incident-response).
+It now lives here, in **[Dawn-Of-Justice/tinkercart](https://github.com/Dawn-Of-Justice/tinkercart)**
+(public), and the Nova repository has only Nova in it. Nothing about how TinkerCart runs has
+changed.
+
+## What moved, and what did not
+
+- **Everything that was in `world/` is now the root of this repository, with its full history**
+  (13 commits, yours with your authorship; `git log` shows them). `world/README.md` is this
+  `README.md`; `world/corpus/` is `corpus/`; and so on.
+- **Your brief** (`docs/person-a-world.md` in the Nova repo) is [docs/brief.md](brief.md). Its
+  paths still say `world/...`; read them as relative to this repository's root.
+- **The open runbooks PR moved with it:** [#1](https://github.com/Dawn-Of-Justice/tinkercart/pull/1)
+  here (11 new runbooks; the 12th, `rb-checkout-errors`, was dropped in favour of yours). The
+  old PR in the Nova repo is closed with a pointer.
+- **The contract stays in the Nova repository**, at
+  [docs/contract.md](https://github.com/Dawn-Of-Justice/earshot-incident-response/blob/main/docs/contract.md),
+  because both sides read it. Same rule as before: a change is a commit of its own there,
+  announced the same day. The 0.7 rename to `nova` you planned is still yours to do there.
+- **`fixtures/` stays in the Nova repository**: only Nova's tests use them.
+- **Unchanged:** the world VM, its IP (`10.160.0.2`), Grafana's webhook to Nova
+  (`EARSHOT_WEBHOOK_URL`), the shared webhook secret, the corpus bucket and data store, the
+  public dashboard token, PagerDuty. Nova keeps working through the move.
+
+## Two changes made during the move
+
+1. **`docker-compose.yml` now starts with `name: world`.** Docker Compose names a project's
+   volumes after the folder it runs in; on the VM that folder was `world`. Without this, a clone
+   in a folder called `tinkercart` would start with new, empty volumes: no Grafana data (your
+   public dashboard share), no Prometheus history, an empty Postgres. With it, the existing
+   volumes are reused wherever the repository is cloned.
+2. **A root `.gitignore`** with what the old repository ignored for `world/` (Prometheus and
+   Grafana data, the catcher's `caught/`, `corpus/build/`, `.env`, credentials).
+
+## What you need to do
+
+1. **On your laptop:** clone the new repository and work there from now on.
+   ```sh
+   git clone git@github.com:Dawn-Of-Justice/tinkercart.git
+   ```
+   Your `.env` files (`.env`, `corpus/.env`) are not in git: copy them over from your old
+   `world/` folder.
+2. **On the world VM**, move the running stack to a clone of this repository:
+   ```sh
+   cd ~                                  # or wherever the old checkout is
+   git clone git@github.com:Dawn-Of-Justice/tinkercart.git
+   cp <old checkout>/world/.env tinkercart/.env
+   cp <old checkout>/world/corpus/.env tinkercart/corpus/.env   # if you upload from the VM
+   cd <old checkout>/world && docker compose down               # stops it; volumes are kept
+   cd ~/tinkercart && docker compose up -d --build              # same project "world", same volumes
+   ```
+   Check after: Grafana still shows the public dashboard at its usual address, and a
+   `workers-stall` (silenced, as you do now) still fires. Keep `COMPOSE_FILE` in `.env` so
+   Prometheus and Grafana stay on `10.160.0.2`.
+3. **Review [PR #1](https://github.com/Dawn-Of-Justice/tinkercart/pull/1)** and, when you are
+   happy, merge it and `cd corpus && npm run upload`. Nova picks the new runbooks up on its
+   next corpus refresh (about five minutes); the public record pages show them at once.
+4. **Nothing in the Nova repository needs you any more**, except contract changes. The
+   `world/` folder there is deleted in the same change that points here.
+
+## Nova will be able to open pull requests here
+
+Salo is registering a **GitHub App called "Nova"** with read and write access to this
+repository only (contents, issues, pull requests). Nova will use it for change requests: when
+an incident needs a code change, Nova drafts it as an issue or pull request here, with the
+incident's evidence, a rollback plan and a link back to the incident, for a human to review and
+merge. Nova never merges or deploys on its own. You will see those as coming from "nova[bot]".

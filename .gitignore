@@ -1,0 +1,13 @@
+node_modules/
+.env
+**/prometheus-data/
+**/grafana-data/
+caught/
+corpus/build/
+*.sqlite
+*.sqlite-*
+*service-account*.json
+*credentials*.json
+application_default_credentials.json
+.DS_Store
+Thumbs.db

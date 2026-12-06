@@ -1,3 +1,4 @@
+name: world  # keeps the existing volumes (Grafana, Prometheus, Postgres) whatever the folder is called
 # TinkerCart: the world that breaks. `docker compose up -d --build` from this folder.
 # Ports are published on 127.0.0.1 only: reach them from the same machine, or through an
 # SSH tunnel to the VM. Ports are fixed by docs/contract.md.
