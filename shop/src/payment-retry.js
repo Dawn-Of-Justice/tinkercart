@@ -4,10 +4,11 @@
 export async function chargeWithRetry(callGateway, job, { sleep, log, worker }) {
   let result = await callGateway(job);
   if (!result.ok && result.retryAfter > 0) {
+    const retryAfter = Math.min(result.retryAfter, 30);
     log.warn('payment provider unavailable, retrying after Retry-After', {
-      order: job.orderId, worker, retry_after_s: result.retryAfter, error: result.error,
+      order: job.orderId, worker, retry_after_s: retryAfter, error: result.error,
     });
-    await sleep(result.retryAfter * 1000);
+    await sleep(retryAfter * 1000);
     result = await callGateway(job);
   }
   return result;
