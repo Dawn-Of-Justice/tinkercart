@@ -1,5 +1,7 @@
 # One incident per alertname + service (contract section 2). Short timings for demos.
-# severity=page goes to Earshot only; everything else (tickets) to Discord #alerts.
+# severity=page goes to the Nova webhook (contact point "earshot") and is also copied to
+# Discord #alerts; everything else (tickets) goes to #alerts only. Nova briefs only from its
+# webhook, so there is still one briefing per fault.
 apiVersion: 1
 policies:
   - orgId: 1
@@ -10,6 +12,10 @@ policies:
     repeat_interval: 4h
     routes:
       - receiver: earshot
+        object_matchers:
+          - [severity, "=", page]
+        continue: true
+      - receiver: discord-alerts
         object_matchers:
           - [severity, "=", page]
         continue: false

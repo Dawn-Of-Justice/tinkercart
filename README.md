@@ -41,7 +41,7 @@ curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/s
 
 | Rule | Service | Severity | Goes to | Fires when |
 |---|---|---|---|---|
-| `CheckoutTimeoutsHigh` | checkout-api | page | Earshot webhook | checkout p95 > 2 s for 3 min |
+| `CheckoutTimeoutsHigh` | checkout-api | page | Nova webhook, copied to Discord #alerts | checkout p95 > 2 s for 3 min |
 | `WorkersNotProcessing` | order-workers | ticket | Discord #alerts | 0 jobs processed for 2 min while the queue is not empty |
 | `OrderQueueBacklog` | order-queue | ticket | Discord #alerts | queue > 500 for 3 min |
 | `PaymentsLatencyHigh` | payments-gateway | ticket | Discord #alerts | payments p95 > 3 s for 3 min |
@@ -53,17 +53,19 @@ as `DISCORD_ALERTS_WEBHOOK_URL` (a secret; until it is set, ticket deliveries fa
 
 Provisioned from `grafana/provisioning/alerting/`: the rule, the `earshot` webhook contact
 point (HMAC-SHA256 over `timestamp:body`, headers `X-Grafana-Alerting-Signature` and
-`X-Grafana-Alerting-Timestamp`) and the policy (`severity=page` to Earshot, grouped by
-`alertname, service`). `workers-stall` fires it about 3.5 minutes after the fault starts;
+`X-Grafana-Alerting-Timestamp`) and the policy (`severity=page` to Nova and a copy to
+`#alerts`, grouped by `alertname, service`). Nova briefs only from its webhook, so there is
+still one briefing per fault. `workers-stall` fires it about 3.5 minutes after the fault starts;
 the resolved message follows about 1.5 minutes after `stop`.
 
-To test without Earshot, run the request catcher on Earshot's port; it saves each request
+To test without Nova, run the request catcher on Nova's port (only where Nova is not the
+webhook target, e.g. a laptop); it saves each request
 to `caught/` and says which string was signed:
 
 ```sh
 docker compose --profile catcher up -d request-catcher
 docker compose logs -f request-catcher
-docker compose --profile catcher stop request-catcher   # before starting Earshot
+docker compose --profile catcher stop request-catcher   # before starting Nova
 ```
 
 ## Corpus (TinkerCart's written history)
@@ -94,3 +96,17 @@ gcloud compute ssh tinkercart-world --zone asia-south1-a --ssh-flag="-N"   --ssh
 ```
 
 (`--ssh-flag` rather than `-- -N -L ...`, because PowerShell swallows a bare `--`.)
+
+### How the VM is wired to Nova (contract section 0)
+
+The VM's `.env` (never in git) has, on top of the random secrets:
+
+- `GRAFANA_WEBHOOK_SECRET`: copied from Secret Manager, `earshot-grafana-webhook-secret`. If it
+  changes there, copy it again and run `docker compose up -d --force-recreate grafana`.
+- `EARSHOT_WEBHOOK_URL=http://10.160.0.3:3001/hooks/grafana`: Nova's VM.
+- `COMPOSE_FILE=docker-compose.yml:docker-compose.vm.yml`: also publishes Prometheus on
+  `10.160.0.2:9090` for Nova, never on `0.0.0.0`.
+- `DISCORD_ALERTS_WEBHOOK_URL`: the "Grafana" webhook in `#alerts`.
+
+Every `page` alert now reaches Nova, which pages the on-call engineer through PagerDuty: warn
+the team before starting a fault.

@@ -1,0 +1,8 @@
+# Extra settings for the world VM only (contract section 0): Nova, on its own VM, reads
+# Prometheus over the internal network. Turn it on in the VM's .env with
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.vm.yml
+# Never publish on 0.0.0.0: the world VM has a public IP.
+services:
+  prometheus:
+    ports:
+      - "${WORLD_INTERNAL_IP:-10.160.0.2}:9090:9090"
