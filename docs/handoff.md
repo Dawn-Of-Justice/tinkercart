@@ -109,3 +109,13 @@ merge. Nova never merges or deploys on its own. You will see those as coming fro
    `DbPoolSaturated` now carry `rb-workers-not-processing`, `rb-order-queue-backlog`,
    `rb-payments-latency-high` and `rb-orders-db-connection-pool` as `runbook_id` (the page alerts
    are unchanged).
+4. **A readable HTTPS address for the panel is deployed, but not public yet:**
+   `https://tinkercart-fault-panel-689415686498.asia-south1.run.app/panel` (Cloud Run service
+   `tinkercart-fault-panel`, code in `tools/panel-proxy/`; it forwards only the panel's own paths
+   to the VM over the VPC, like `nova-links`). My account (Editor) can't set IAM, so it answers
+   403. **Needed from Salo, one command:**
+   ```sh
+   gcloud run services add-iam-policy-binding tinkercart-fault-panel --region asia-south1 \
+     --project hackathon-510415 --member=allUsers --role=roles/run.invoker
+   ```
+   After that, this becomes the prototype link instead of the IP.
