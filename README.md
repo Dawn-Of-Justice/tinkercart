@@ -83,6 +83,16 @@ npm run upload           # build, sync to gs://$CORPUS_BUCKET/corpus/, import wi
 npm run inspect          # apps, schema, documents in the store
 ```
 
+Runbook step markers, for Nova's runbook navigator (it reads the numbered steps aloud):
+
+- `1. {human-check} Restart ...` starts a step a person must confirm before doing it
+  (`<li data-human-check="true">`). Add a `⚠️ **...**` sentence saying what to confirm: Nova
+  reads that sentence as the check.
+- `<!-- options -->` on its own line before a numbered list: pick the one item that applies,
+  not every item in order (`<ol class="options">`). Say so in a sentence above the list too.
+
+A marker anywhere else stops the build.
+
 An import of the first six documents took about 7 minutes. Reload well before a joint run,
 and tell B each time.
 

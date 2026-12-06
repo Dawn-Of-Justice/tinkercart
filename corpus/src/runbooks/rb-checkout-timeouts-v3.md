@@ -45,7 +45,12 @@ changing anything.** They look the same from the checkout graph.
 
 ## Mitigations
 
-1. **Restart the order workers** — only when workers process 0 jobs **and** payments latency is
+Pick the one that matches what the first checks found. These are alternatives, not steps to
+do in order.
+
+<!-- options -->
+
+1. {human-check} **Restart the order workers** — only when workers process 0 jobs **and** payments latency is
    normal.
    ⚠️ **Confirm with a second person in #incidents before restarting.** Say what you saw in
    checks 1 and 2.
@@ -54,7 +59,9 @@ changing anything.** They look the same from the checkout graph.
 2. **Provider slow:** do not restart. Lower worker concurrency if the provider starts rate
    limiting us (429s in the worker logs), let the queue drain on its own, post the
    payments-delay banner via support.
-3. **Pool full:** cancel the offending query (Meera), do not restart workers.
+3. {human-check} **Pool full:** cancel the offending query, do not restart workers.
+   ⚠️ **Meera (or whoever owns orders-db) cancels it; agree in #incidents which query first.**
+   Cancelling the wrong query can fail orders that were about to succeed.
 
 ### When not to restart the workers
 

@@ -90,7 +90,22 @@ function header(meta) {
   return rows.map(([k, v]) => `<p><strong>${k}:</strong> ${escape(v)}</p>`).join('\n');
 }
 
-function html(meta, body) {
+// Runbook step markers, for Nova's runbook navigator (it reads the steps aloud):
+//   1. {human-check} Restart ...     a step a person must confirm before doing it
+//                                   -> <li data-human-check="true">
+//   <!-- options -->                on the line before a numbered list: pick the one item that
+//   1. ...                          applies, not every item in order -> <ol class="options">
+// A marker left anywhere else stops the build, so a typo never reaches the data store.
+function markSteps(file, out) {
+  out = out
+    .replace(/<li>(\s*<p>)?\s*\{human-check\}\s*/g, (_m, p) => `<li data-human-check="true">${p ? '<p>' : ''}`)
+    .replace(/<!--\s*options\s*-->\s*<ol>/g, '<ol class="options">');
+  if (/\{human-check\}/.test(out)) fail(file, '{human-check} must start a list item, e.g. "1. {human-check} Restart ..."');
+  if (/<!--\s*options\s*-->/.test(out)) fail(file, '<!-- options --> must be on the line right before a numbered list');
+  return out;
+}
+
+function html(file, meta, body) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -103,7 +118,7 @@ function html(meta, body) {
 ${header(meta)}
 </header>
 <article>
-${marked.parse(body)}
+${markSteps(file, marked.parse(body))}
 </article>
 </body>
 </html>
@@ -132,10 +147,10 @@ for (const [rb, versions] of byRunbook) {
 
 rmSync(OUT, { recursive: true, force: true });
 const lines = [];
-for (const { meta, body } of docs) {
+for (const { file, meta, body } of docs) {
   const folder = DOC_TYPES[meta.doc_type];
   mkdirSync(join(OUT, folder), { recursive: true });
-  writeFileSync(join(OUT, folder, `${meta.id}.html`), html(meta, body));
+  writeFileSync(join(OUT, folder, `${meta.id}.html`), html(file, meta, body));
   const structData = {};
   for (const k of EXPORTED) if (meta[k] !== undefined) structData[k] = meta[k];
   lines.push(JSON.stringify({
