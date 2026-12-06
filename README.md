@@ -45,7 +45,7 @@ It asks once for `WORLD_TOKEN` and keeps it in the browser. Port 8081 is bound t
 the VM, so open it through an SSH tunnel:
 
 ```sh
-gcloud compute ssh tinkercart-world --zone asia-south1-a -- -N -L 8081:localhost:8081
+gcloud compute ssh tinkercart-world --zone asia-south1-a --ssh-flag="-N" --ssh-flag="-L 8081:localhost:8081"
 # then browse http://localhost:8081/panel
 ```
 
