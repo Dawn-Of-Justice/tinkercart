@@ -20,32 +20,50 @@ Brief: [docs/brief.md](docs/brief.md). Interfaces: [the contract](https://github
 | `checkout-api` | 8080 | `POST /orders` waits up to 10 s for payment confirmation, then `504`; workers skip the abandoned job |
 | `order-queue` | – | Redis list of jobs |
 | `order-workers` | – (metrics 9101 inside) | take a job, charge it, confirm it |
-| `orders-db` | – | Postgres |
-| `payments-gateway` | – | simulated provider: ~140 ms, 1% declined, rare 503 |
-| `loadgen` | – | ~5 orders/s with a daily shape; retries once after a `504` |
-| `admin` | 8081 | world admin API (contract section 5) |
+| `orders-db` | – | Postgres (`orders`, and the append-only `order_events` audit trail) |
+| `payments-gateway` | – | TinkerCart's integration with the payment provider (30 s timeout) |
+| `orders-db-host-metrics` | – | node-exporter for the orders-db disk (`disk_free_ratio`) |
 | `prometheus` | 9090 | scrapes every 5 s |
 | `grafana` | 3000 | dashboard "TinkerCart — shop overview" (anonymous view) |
 
-All ports are published on `127.0.0.1` only.
+Those are the shop: `shop/` and `docker-compose.yml`. Around it, in `control/` and
+`control/docker-compose.control.yml`, is the demo's control side, which is not TinkerCart:
+
+| Service | Port | What it does |
+|---|---|---|
+| `admin` | 8081, 8082 | world admin API (contract section 5) and the fault panel |
+| `fault-agent` | – | makes a started fault's cause really happen in the shop, and undoes it on stop |
+| `payment-provider` | – | the outside provider's sandbox: ~140 ms, 1% declined, rare 503 |
+| `loadgen` | – | customers: ~5 orders/s with a daily shape, from six regions; retries once after a `504` |
+
+All ports are published on `127.0.0.1` only. Logs are plain lines (`time LEVEL service message
+key=value ...`, with a stack trace on errors); on the VM the shop's go to Cloud Logging.
 
 ## Run it
 
 ```sh
-cp .env.example .env   # then put random values in it
+cp .env.example .env   # then put random values in it; COMPOSE_FILE there adds the control side
 docker compose up -d --build
 docker compose logs -f checkout-api
 ```
 
 ## Faults
 
-| Fault | What breaks | Page | Tickets |
-|---|---|---|---|
-| `workers-stall` | workers hang silently; queue grows, checkout times out | `CheckoutTimeoutsHigh` | `WorkersNotProcessing`, `OrderQueueBacklog` |
-| `payments-slow` | payment provider takes ~5 s per charge; same symptoms, opposite fix (do not restart) | `CheckoutTimeoutsHigh` | `PaymentsLatencyHigh`, `OrderQueueBacklog` |
-| `bad-deploy` | ships checkout-api v42 with a bug that fails ~30% of orders fast (`TypeError`, 500); writes the deploy, and its rollback on stop | `CheckoutErrorsHigh` | – |
-| `db-pool-exhausted` | a runaway "support export" query holds all of checkout's database connections; orders wait, then 504. On stop the query is cancelled | `CheckoutTimeoutsHigh` | `DbPoolSaturated` |
-| `novel-disk-full` | orders-db's disk fills in ~20 s; every write fails (500). Nothing in the corpus covers it, on purpose | `CheckoutErrorsHigh` | `DiskSpaceLow` |
+Nothing in `shop/` knows about faults. Starting one makes its cause really happen (the
+`fault-agent` and `payment-provider` in `control/` do that), so the shop breaks through its own
+code, with real errors in its logs, like a real company's incident:
+
+| Fault | Cause | What the shop's logs show | Page | Tickets |
+|---|---|---|---|---|
+| `workers-stall` | the payment provider goes into maintenance (`503`, `Retry-After: 3600`); the workers' "retry once after Retry-After" has no cap, so each worker sleeps an hour holding its job. Stop restarts order-workers, as on-call would | one `retrying after Retry-After ... retry_after_s=3600` per worker, then silence; checkout `504`s | `CheckoutTimeoutsHigh` | `WorkersNotProcessing`, `OrderQueueBacklog` |
+| `payments-slow` | the provider answers each charge in ~5 s; same symptoms, opposite fix (do not restart) | `POST /charge 200 5400ms` in payments-gateway | `CheckoutTimeoutsHigh` | `PaymentsLatencyHigh`, `OrderQueueBacklog` |
+| `bad-deploy` | release v42 (written to the deploy history) restarts checkout-api with the v2 pricing rules client (`shop/src/pricing-rules.js`), which has no rules for the regions not yet migrated; stop rolls back to v41 the same way | `TypeError ... at applyRegionalPricing` for ~30% of orders (east, north-east, central), with `release=v42` | `CheckoutErrorsHigh` | – |
+| `db-pool-exhausted` | the support dashboard requests the orders_by_region export every 30 s (`shop/src/exports.js`), which runs all regions at once through checkout's pool and holds every connection; stop cancels it | `export orders_by_region started`, then `504 ... pool exhausted` | `CheckoutTimeoutsHigh` | `DbPoolSaturated` |
+| `novel-disk-full` | a backup file fills orders-db's disk in ~20 s; stop deletes it | Postgres `could not extend file ...: No space left on device` in every order (500) | `CheckoutErrorsHigh` | `DiskSpaceLow` |
+
+`novel-disk-full` has no runbook, on purpose. It only runs where orders-db has a small disk of
+its own (on the VM, `/srv/orders-db`, 4 GiB, from `tools/vm-orders-db-disk.sh`); on a laptop the
+agent refuses to fill the disk.
 
 Each fault pages exactly once. Like a real incident, a fault keeps going until someone stops it
 (a start through the token API may still pass `duration_s` to make it switch itself off).
@@ -83,7 +101,7 @@ curl -s -X POST -H "X-World-Token: $TOKEN" localhost:8081/faults/workers-stall/s
 ## Deploy history
 
 `GET /deploys?service=<s>&since=<RFC3339>` on the admin API (header `X-World-Token`), oldest
-first. It starts with the releases in `shop/src/deploys.js` (the last three match Discord
+first. It starts with the releases in `control/src/deploys.js` (the last three match Discord
 `#deploys`); `bad-deploy` adds the next checkout-api version when it starts and a rollback
 record when it is stopped (not when it times out by itself).
 

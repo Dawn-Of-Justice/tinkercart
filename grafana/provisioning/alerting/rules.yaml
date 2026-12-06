@@ -279,7 +279,7 @@ groups:
           severity: ticket
         annotations:
           summary: orders-db volume less than 10% free
-          description: disk_free_ratio on the orders-db data volume is below 0.1. At zero, every write to the database fails.
+          description: disk_free_ratio on the orders-db data volume is below 0.1. At zero, writes that need new space fail with No space left on device.
           runbook_id: rb-orders-db-disk
           __dashboardUid__: shop-overview
           __panelId__: "7"

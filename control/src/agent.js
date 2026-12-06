@@ -3,7 +3,8 @@
 // The admin API (panel) only flips `fault:<name>` keys in Redis. This process watches them and
 // acts like the outside world would; nothing in shop/ knows about faults:
 //   bad-deploy         release v42 switches checkout-api to the v2 pricing rules client
-//                      (config:checkout-api); stop rolls back to the previous release
+//                      (config:checkout-api) and restarts it, as a deploy does; stop rolls
+//                      back to the previous release the same way
 //   db-pool-exhausted  the support dashboard asks checkout-api for the orders_by_region export
 //                      every 30 s; stop stops asking and cancels the running export queries
 //   workers-stall      (the provider goes into maintenance: provider.js); stop restarts
@@ -23,6 +24,7 @@ import { currentVersion } from './deploys.js';
 
 const CHECKOUT_URL = process.env.CHECKOUT_URL || 'http://checkout-api:8080';
 const WORKERS_CONTAINER = process.env.WORKERS_CONTAINER || 'world-order-workers-1';
+const CHECKOUT_CONTAINER = process.env.CHECKOUT_CONTAINER || 'world-checkout-api-1';
 const DOCKER_SOCKET = '/var/run/docker.sock';
 const DISK_DIR = process.env.DISK_FILL_DIR || '/pgvol';
 const DISK_FILL_MAX_BYTES = Number(process.env.DISK_FILL_MAX_BYTES || 8 * 1024 ** 3);
@@ -39,6 +41,7 @@ async function syncRelease(badDeployOn) {
   if (now.release !== version || now.pricing_rules_client !== pricing) {
     await redis.hset('config:checkout-api', { release: version, pricing_rules_client: pricing });
     log(`config:checkout-api release=${version} pricing_rules_client=${pricing}`);
+    restartContainer(CHECKOUT_CONTAINER); // a deploy (or rollback) recreates checkout-api
   }
 }
 
@@ -68,14 +71,14 @@ async function cancelExport() {
   }
 }
 
-// ---- workers-stall: restart order-workers through the Docker API ----
-function restartWorkers() {
-  if (!fs.existsSync(DOCKER_SOCKET)) return log('no Docker socket: restart order-workers by hand');
-  const req = http.request({ socketPath: DOCKER_SOCKET, method: 'POST', path: `/containers/${WORKERS_CONTAINER}/restart?t=5` }, (res) => {
+// ---- restart a shop container through the Docker API ----
+function restartContainer(name) {
+  if (!fs.existsSync(DOCKER_SOCKET)) return log(`no Docker socket: restart ${name} by hand`);
+  const req = http.request({ socketPath: DOCKER_SOCKET, method: 'POST', path: `/containers/${name}/restart?t=5` }, (res) => {
     res.resume();
-    log(`restart ${WORKERS_CONTAINER}: HTTP ${res.statusCode}`);
+    log(`restart ${name}: HTTP ${res.statusCode}`);
   });
-  req.on('error', (e) => log(`restart ${WORKERS_CONTAINER} failed: ${e.message}`));
+  req.on('error', (e) => log(`restart ${name} failed: ${e.message}`));
   req.end();
 }
 
@@ -137,7 +140,7 @@ for (;;) {
       await cancelExport();
     }
 
-    if (stopped('workers-stall')) restartWorkers();
+    if (stopped('workers-stall')) restartContainer(WORKERS_CONTAINER);
 
     if (started('novel-disk-full')) fillDisk().catch((e) => log(`disk fill failed: ${e.message}`));
     if (stopped('novel-disk-full') || (firstRound && !on['novel-disk-full'])) await freeDisk();

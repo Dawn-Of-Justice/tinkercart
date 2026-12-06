@@ -32,12 +32,13 @@ services:
   fault-agent:
     <<: *control
     command: ["node", "src/agent.js"]
-    user: root                  # Docker socket (restart order-workers) and the disk volume
+    user: root                  # Docker socket (restart checkout-api, order-workers) and the disk volume
     environment:
       REDIS_URL: redis://order-queue:6379
       DATABASE_URL: postgres://tinkercart:${POSTGRES_PASSWORD}@orders-db:5432/orders
       CHECKOUT_URL: http://checkout-api:8080
       WORKERS_CONTAINER: world-order-workers-1
+      CHECKOUT_CONTAINER: world-checkout-api-1
       DISK_FILL_DIR: /pgvol
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

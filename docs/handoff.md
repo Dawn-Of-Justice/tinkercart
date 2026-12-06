@@ -127,3 +127,62 @@ longer switches itself off**. Like a real incident, it keeps going until someone
 (or `{}`) now means "until stopped"; `{"duration_s": N}` still works if a drill wants a timer.
 `GET /faults` adds `started_at`; `ends_at` is `null` unless a duration was asked for. Contract
 section 5 still shows `duration_s` in its example, which stays valid.
+
+## Faults are real now, 2026-12-06 (night): what Nova sees, and what's needed from Salo
+
+Nova should be able to treat TinkerCart as a real company's site, so a fault no longer flips an
+`if (faultActive) throw` inside the shop. **Nothing in `shop/` knows about faults any more.**
+Starting a fault makes its *cause* happen, and the shop breaks through its own code, with real
+errors in its logs:
+
+| Fault | Real cause | Root cause in the code (what a good fix PR changes) |
+|---|---|---|
+| `bad-deploy` | release v42 restarts checkout-api with the v2 pricing rules client | `shop/src/pricing-rules.js` `applyRegionalPricing`: no fallback for regions missing from `pricing-rules.json` (east, north-east, central): `TypeError`, ~30% of orders. Rollback to v41 is the immediate fix |
+| `db-pool-exhausted` | the support dashboard calls `POST /internal/exports/orders-by-region` every 30 s | `shop/src/exports.js`: all 12 regions in parallel through checkout's own 10-connection pool, each holding its connection for minutes |
+| `workers-stall` | the payment provider is in maintenance: `503`, `Retry-After: 3600` | `shop/src/order-workers.js` `charge()`: sleeps whatever Retry-After says, uncapped, while holding the job |
+| `payments-slow` | the provider answers in ~5 s | none: outside the code (do not restart) |
+| `novel-disk-full` | a backup file fills orders-db's own 4 GiB disk | none: Postgres `No space left on device` on every order. No runbook, on purpose |
+
+The machinery lives apart, in `control/` (its own compose file): the panel/admin API, a
+`fault-agent` (sets `config:checkout-api` in Redis and restarts checkout-api for the deploy, asks
+for the export, restarts order-workers when workers-stall is stopped, fills and frees the disk),
+the `payment-provider` sandbox (the outside provider: payments-gateway now really calls it over
+HTTP) and `loadgen`. `admin` moved from `shop/` to `control/`; its API is unchanged. Alerts,
+metric names and the panel are unchanged. Every fault was tested on the VM today.
+
+**Logs are in Cloud Logging.** On the VM the shop's containers log through Docker's `gcplogs`
+driver: log name `gcplogs-docker-driver`, one entry per line, the container in
+`jsonPayload.container.name` (`/world-checkout-api-1`, `/world-order-workers-1`,
+`/world-payments-gateway-1`, `/world-orders-db-1`, `/world-order-queue-1`), the line in
+`jsonPayload.message`. The control side is **not** sent there. Line format:
+`<time> <LEVEL> <service> <message> key=value ...`, errors with `error="..."` and a short stack in
+`at="..."`. For example:
+
+```
+gcloud logging read 'logName="projects/hackathon-510415/logs/gcplogs-docker-driver" AND jsonPayload.container.name="/world-checkout-api-1" AND jsonPayload.message:"ERROR"' --freshness 15m --limit 20
+```
+
+### Needed from Salo
+
+1. **A logs tool for Nova** (the agent has none today): grant
+   `earshot-server@hackathon-510415.iam.gserviceaccount.com` **`roles/logging.viewer`** on the
+   project, and add e.g. `get_logs(service, since="15m", level="")` that queries Cloud Logging
+   (`entries:list`, filter as above, newest first, a few dozen lines). That's what makes the
+   difference now: the stack trace names the file and function.
+2. **Keep the fixer away from the control side.** It reads this repository through the GitHub
+   App, and `control/` (and README, docs) would tell it the fault is staged. In
+   `nova/backend/src/changes/fixer.ts`: add `/^control\//`, `/^tools\//`, `/^docs\//`,
+   `/^corpus\//`, `/(^|\/)README\.md$/` to `SKIP_IN_LISTING` and refuse them in `read_file` and
+   in `FORBIDDEN`. In `FIX_SYSTEM`, drop "or the error is injected on purpose by the fault
+   simulator (code that throws only when a fault is active)" (there is no such code now) and
+   "admin" from the list of services. The three code faults above now have real fixes, so the
+   fixer can open a genuine PR (with rollback still the right first move for bad-deploy).
+3. **`get_recent_deploys`** is still a stub in `nova/agent-adk/nova_agent/tools.py`. The endpoint
+   is live: `GET http://10.160.0.2:8081/deploys?service=checkout-api&since=<RFC3339>` with header
+   `X-World-Token` (Secret Manager `tinkercart-world-token`; the `secretAccessor` grant from my
+   earlier note is still needed). bad-deploy writes v42 there, and the rollback on stop.
+4. Optional: a disk signal for the evidence panel, `min(disk_free_ratio{service="orders-db"})`
+   (now a recording rule over node-exporter, same name and labels as before).
+
+Nothing else on Nova's side has to change: alerts, the webhook, signals and `/faults` are as
+they were.
