@@ -97,6 +97,15 @@ async function initDb() {
           updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
         )`);
       await pool.query('ALTER TABLE orders ADD COLUMN IF NOT EXISTS region TEXT');
+      // Audit trail (ORD-87): one row per order event, never updated or deleted.
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS order_events (
+          id         BIGSERIAL PRIMARY KEY,
+          order_id   TEXT NOT NULL,
+          event      TEXT NOT NULL,
+          region     TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )`);
       return;
     } catch (e) {
       log.warn('waiting for orders-db', {}, e);
@@ -132,9 +141,15 @@ app.post('/orders', express.json(), async (req, res) => {
   try {
     const price = priceOrder(order, release.get('pricing_rules_client'));
     const { rows } = await pool.query(
-      `INSERT INTO orders (id, amount_paise, status, region) VALUES ($1, $2, 'pending', $3)
-       ON CONFLICT (id) DO UPDATE SET attempts = orders.attempts + 1, updated_at = now()
-       RETURNING status, attempts`,
+      `WITH o AS (
+         INSERT INTO orders (id, amount_paise, status, region) VALUES ($1, $2, 'pending', $3)
+         ON CONFLICT (id) DO UPDATE SET attempts = orders.attempts + 1, updated_at = now()
+         RETURNING id, status, attempts
+       ), ev AS (
+         INSERT INTO order_events (order_id, event, region)
+         SELECT id, CASE WHEN attempts = 1 THEN 'created' ELSE 'retried' END, $3 FROM o
+       )
+       SELECT status, attempts FROM o`,
       [orderId, price.total_paise, region || null],
     );
     if (rows[0].status === 'paid') {
